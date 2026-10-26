@@ -28,6 +28,7 @@ from ainterviewer.config import InterviewConfig
 from ainterviewer.embedding import (
     DEFAULT_POLICY,
     ChunkPolicy,
+    EmbeddingChunk,
     interview_chunk,
     message_chunk,
     qa_pair_chunk,
@@ -42,14 +43,11 @@ from ainterviewer.exceptions import (
     SkipSectionCondition,
 )
 from ainterviewer.interfaces import (
-    EmbeddingChunk,
     EmbeddingProtocol,
     IOProtocol,
     OutgoingData,
     OutgoingMessage,
     PersistenceProtocol,
-    SecurityIntervention,
-    SecurityOverride,
     StoredMessage,
 )
 from ainterviewer.interview_guides import (
@@ -86,6 +84,8 @@ from ainterviewer.interview_guides.types import (
     ConditionTrigger,
     ProbingContext,
     SecurityAction,
+    SecurityIntervention,
+    SecurityOverride,
 )
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import (
