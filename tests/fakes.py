@@ -43,23 +43,24 @@ def recorded_tasks(host: FakeHost) -> list[dict]:
     return [task.model_dump() for task in host.of(TaskRecorded)]
 
 
-def stored_records(host: FakeHost) -> list[HistoryRecord]:
-    """The messages `host` was sent, as a host stores them and hands them back
-    to resume the interview."""
-    records = []
-    for event in host.events:
-        if isinstance(event, MessageEmitted):
-            records.append(
-                HistoryRecord(
-                    role=MessageRole.ASSISTANT,
-                    **event.model_dump(include=set(HistoryRecord.model_fields)),
+def records(events: list[OutboundEvent]) -> list[HistoryRecord]:
+    """What a host that stores the messages it is sent hands back on resume or
+    backfill."""
+    out = []
+    for event in events:
+        match event:
+            case MessageEmitted():
+                out.append(
+                    HistoryRecord(
+                        role=MessageRole.ASSISTANT,
+                        **event.model_dump(include=set(HistoryRecord.model_fields)),
+                    )
                 )
-            )
-        elif isinstance(event, UserMessageRecorded):
-            records.append(
-                HistoryRecord(
-                    role=MessageRole.USER,
-                    **event.model_dump(include=set(HistoryRecord.model_fields)),
+            case UserMessageRecorded():
+                out.append(
+                    HistoryRecord(
+                        role=MessageRole.USER,
+                        **event.model_dump(include=set(HistoryRecord.model_fields)),
+                    )
                 )
-            )
-    return records
+    return out
