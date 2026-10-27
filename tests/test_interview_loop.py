@@ -5,16 +5,18 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
+from ainterviewer.events import InputRequested, MessageEmitted, UserMessage
 from ainterviewer.exceptions import EndInterviewCondition
 from ainterviewer.interview_guides import Image, InterviewGuide, TimedMessage
-from ainterviewer.interview_guides.history import HistoryMessage, Turn
+from ainterviewer.interview_guides.history import HistoryMessage, HistoryRecord, Turn
 from ainterviewer.types import MessageRole
+from tests.fakes import recorded_tasks, stored_records
 from tests.test_condition_branches import SKIP, Respondent, _interviewer, _reads
-from tests.test_history import StoredMessage
+from tests.test_history import record
 
 
 @pytest.fixture(autouse=True)
@@ -115,12 +117,12 @@ def _consent_guide(action: str) -> InterviewGuide:
 def _resumed(guide: InterviewGuide, answers: dict[str, list[str]]):
     respondent = Respondent(answers)
     # The question was shown in the earlier session.
-    respondent.asked.append("Consent?")
+    respondent.shown_before.append("Consent?")
     return _interviewer(guide, respondent), respondent
 
 
-ASKED = StoredMessage("Consent?", MessageRole.ASSISTANT)
-ANSWERED = [ASKED, StoredMessage("Nej", MessageRole.USER)]
+ASKED = record("Consent?", MessageRole.ASSISTANT)
+ANSWERED = [ASKED, record("Nej", MessageRole.USER)]
 
 
 @pytest.mark.anyio
@@ -255,7 +257,7 @@ def _skip_probes_guide() -> InterviewGuide:
 async def _resumed_at_second(first_answer: str) -> list[str]:
     respondent = Respondent({"Second?": ["Because"]})
     # Shown in the earlier session.
-    respondent.asked.extend(["First?", "Second?"])
+    respondent.shown_before.extend(["First?", "Second?"])
     interviewer = _interviewer(_skip_probes_guide(), respondent)
     probed = []
 
@@ -266,9 +268,9 @@ async def _resumed_at_second(first_answer: str) -> list[str]:
 
     await interviewer.process_history(
         [
-            StoredMessage("First?", MessageRole.ASSISTANT),
-            StoredMessage(first_answer, MessageRole.USER),
-            StoredMessage("Second?", MessageRole.ASSISTANT, main_question=1),
+            record("First?", MessageRole.ASSISTANT),
+            record(first_answer, MessageRole.USER),
+            record("Second?", MessageRole.ASSISTANT, main_question=1),
         ]
     )
 
@@ -427,16 +429,15 @@ async def test_a_condition_on_its_own_answer_skipping_the_question_only_ends_it(
 async def test_every_condition_due_is_written_down():
     guide = _several_conditions_guide(SKIP_SECTION_ON_NEJ, SKIP_PROBES_ON_JA)
     respondent = Respondent({"First?": ["Ja"], **ANSWERS})
-    db = MagicMock()
-    interviewer = _interviewer(guide, respondent, db=db)
+    interviewer = _interviewer(guide, respondent)
     interviewer.probe = AsyncMock()
 
     await interviewer.handle_sections()
 
     evaluations = [
-        (json.loads(call.kwargs["content"])["action"], call.kwargs["response"])
-        for call in db.insert_task.call_args_list
-        if call.kwargs.get("task") == "evaluate_condition"
+        (json.loads(task["content"])["action"], task["response"])
+        for task in recorded_tasks(respondent.host)
+        if task["task"] == "evaluate_condition"
     ]
     assert evaluations == [("skip_section", "False"), ("skip_probes", "True")]
 
@@ -448,7 +449,7 @@ async def test_skip_probes_among_other_conditions_holds_on_resume(first, probed)
         _condition("skip_section", _reads(FIRST, (0, 0), "Never")), SKIP_PROBES_ON_JA
     )
     respondent = Respondent({"Second?": ["Because"], "Third?": ["Ja"]})
-    respondent.asked.extend(["First?", "Second?"])
+    respondent.shown_before.extend(["First?", "Second?"])
     interviewer = _interviewer(guide, respondent)
     seen = []
 
@@ -459,9 +460,9 @@ async def test_skip_probes_among_other_conditions_holds_on_resume(first, probed)
 
     await interviewer.process_history(
         [
-            StoredMessage("First?", MessageRole.ASSISTANT),
-            StoredMessage(first, MessageRole.USER),
-            StoredMessage("Second?", MessageRole.ASSISTANT, main_question=1),
+            record("First?", MessageRole.ASSISTANT),
+            record(first, MessageRole.USER),
+            record("Second?", MessageRole.ASSISTANT, main_question=1),
         ]
     )
 
@@ -526,7 +527,7 @@ def _plain_guide(**first) -> InterviewGuide:
     )
 
 
-async def _resume(guide: InterviewGuide, stored: list[StoredMessage]):
+async def _resume(guide: InterviewGuide, stored: list[HistoryRecord]):
     respondent = Respondent({"Second?": ["a"]})
     interviewer = _interviewer(guide, respondent)
     probed = []
@@ -542,14 +543,14 @@ async def _resume(guide: InterviewGuide, stored: list[StoredMessage]):
     return interviewer, respondent, probed
 
 
-FIRST_ASKED = StoredMessage("First?", MessageRole.ASSISTANT)
+FIRST_ASKED = record("First?", MessageRole.ASSISTANT)
 
 
 @pytest.mark.anyio
 async def test_resume_after_a_question_skipped_by_a_condition():
     _, respondent, probed = await _resume(
         _plain_guide(),
-        [StoredMessage("First?", MessageRole.ASSISTANT, skipped_by_condition=True)],
+        [record("First?", MessageRole.ASSISTANT, skipped_by_condition=True)],
     )
 
     # Not waited on: the respondent never saw it.
@@ -561,7 +562,7 @@ async def test_resume_after_a_question_skipped_by_a_condition():
 async def test_resume_after_a_message_that_takes_no_answer():
     _, respondent, probed = await _resume(
         _plain_guide(can_answer=False),
-        [StoredMessage("First?", MessageRole.ASSISTANT, can_answer=False)],
+        [record("First?", MessageRole.ASSISTANT, can_answer=False)],
     )
 
     assert respondent.asked == ["Second?"]
@@ -571,7 +572,7 @@ async def test_resume_after_a_message_that_takes_no_answer():
 @pytest.mark.anyio
 async def test_resume_after_the_respondent_skipped():
     _, respondent, probed = await _resume(
-        _plain_guide(), [FIRST_ASKED, StoredMessage(SKIP, MessageRole.USER)]
+        _plain_guide(), [FIRST_ASKED, record(SKIP, MessageRole.USER)]
     )
 
     assert respondent.asked == ["Second?"]
@@ -580,7 +581,7 @@ async def test_resume_after_the_respondent_skipped():
 
 @pytest.mark.anyio
 async def test_resume_after_a_timed_message():
-    timed = StoredMessage(
+    timed = record(
         "Halfway",
         MessageRole.ASSISTANT,
         section=None,
@@ -588,7 +589,7 @@ async def test_resume_after_a_timed_message():
         timed_message_id=uuid.uuid4(),
     )
     interviewer, respondent, _ = await _resume(
-        _plain_guide(), [FIRST_ASKED, StoredMessage("a", MessageRole.USER), timed]
+        _plain_guide(), [FIRST_ASKED, record("a", MessageRole.USER), timed]
     )
 
     assert respondent.asked == ["Second?"]
@@ -597,7 +598,7 @@ async def test_resume_after_a_timed_message():
 
 @pytest.mark.anyio
 async def test_resume_after_a_timed_message_before_any_question():
-    timed = StoredMessage(
+    timed = record(
         "Hello",
         MessageRole.ASSISTANT,
         section=None,
@@ -617,7 +618,7 @@ async def test_resume_after_a_timed_message_before_any_question():
 async def test_resume_does_not_probe_a_question_without_probing():
     _, respondent, probed = await _resume(
         _plain_guide(max_probes_n=None),
-        [FIRST_ASKED, StoredMessage("a", MessageRole.USER)],
+        [FIRST_ASKED, record("a", MessageRole.USER)],
     )
 
     assert respondent.asked == ["Second?"]
@@ -628,7 +629,7 @@ async def test_resume_does_not_probe_a_question_without_probing():
 async def test_resume_probes_a_question_with_probing():
     _, _, probed = await _resume(
         _plain_guide(max_probes_n=2),
-        [FIRST_ASKED, StoredMessage("a", MessageRole.USER)],
+        [FIRST_ASKED, record("a", MessageRole.USER)],
     )
 
     assert probed == ["First?"]
@@ -653,46 +654,30 @@ async def test_timed_message_counts_time_from_earlier_sessions():
     ]
 
 
-def _stored_rows(interviewer) -> list[StoredMessage]:
-    """What the interviewer wrote to the database, as a resume reads it."""
-    fields = (
-        "section",
-        "main_question",
-        "sub_question",
-        "timed_message_id",
-        "can_answer",
-        "skipped_by_condition",
-        "suggested_probe",
-    )
-    rows = []
-    for call in interviewer.db.insert_message.call_args_list:
-        kwargs = call.kwargs
-        rows.append(
-            StoredMessage(
-                kwargs["content"],
-                kwargs["role"],
-                **{field: kwargs[field] for field in fields if field in kwargs},
-            )
-        )
-    return rows
-
-
 @pytest.mark.anyio
-async def test_session_cancelled_after_a_timed_message_resumes_at_the_probe(
-    monkeypatch,
-):
-    async def sleep(seconds):
-        # The pause that lets a timed message be read before what follows: a
-        # reconnect cancels the old session while it waits.
-        if seconds == 2.5:
-            raise asyncio.CancelledError
-
-    monkeypatch.setattr("ainterviewer.interview.asyncio.sleep", sleep)
-
+async def test_a_timed_message_reaches_the_host_with_the_probe_after_it(monkeypatch):
     guide = _plain_guide(max_probes_n=2)
-    respondent = Respondent({"First?": ["a"]})
+
+    async def answer(request: InputRequested) -> UserMessage:
+        if respondent.asked[-1] == "Why?":
+            # A reconnect ends the session while the probe waits for its
+            # answer.
+            raise asyncio.CancelledError
+        return UserMessage(message_id=request.message_id, content="a")
+
+    respondent = Respondent({})
+    respondent.host.answer = answer
     interviewer = _interviewer(guide, respondent)
     interviewer.interview_started = datetime.now(UTC) - timedelta(seconds=60)
+
+    # How many events the host had when each sleep began: anything awaited
+    # between two messages could end the session there.
+    slept_at: list[int] = []
+
+    async def sleep(seconds):
+        slept_at.append(len(respondent.host.events))
+
+    monkeypatch.setattr("ainterviewer.interview.asyncio.sleep", sleep)
 
     async def generate_probe(
         section_description, question, transcript, open_probes=None
@@ -706,9 +691,18 @@ async def test_session_cancelled_after_a_timed_message_resumes_at_the_probe(
     with pytest.raises(asyncio.CancelledError):
         await interviewer.handle_sections()
 
-    # The probe was never sent, but it was stored with the timed message.
-    assert respondent.asked == ["First?", "Halfway"]
-    stored = _stored_rows(interviewer)
+    # The host is handed the timed message and the probe one after the other,
+    # with nothing awaited in between, so it stores both or neither.
+    halfway = next(
+        i
+        for i, event in enumerate(respondent.host.events)
+        if isinstance(event, MessageEmitted) and event.content == "Halfway"
+    )
+    probe = respondent.host.events[halfway + 1]
+    assert isinstance(probe, MessageEmitted)
+    assert probe.content == "Why?"
+    assert halfway + 1 not in slept_at
+    stored = stored_records(respondent.host)
     assert [(row.content, row.timed_message_id is not None) for row in stored[-2:]] == [
         ("Halfway", True),
         ("Why?", False),
@@ -716,14 +710,14 @@ async def test_session_cancelled_after_a_timed_message_resumes_at_the_probe(
 
     resumed_respondent = Respondent({"Why?": ["Because"]})
     # Replayed from the stored history on reconnect.
-    resumed_respondent.asked.extend(["First?", "Why?"])
+    resumed_respondent.shown_before.extend(["First?", "Why?"])
     resumed = _interviewer(_plain_guide(max_probes_n=2), resumed_respondent)
     probed = []
 
-    async def probe(question, section_description):
+    async def probe_question(question, section_description):
         probed.append(question.main_question)
 
-    resumed.probe = probe
+    resumed.probe = probe_question
 
     await resumed.process_history(stored)
 
@@ -766,7 +760,7 @@ async def test_timed_message_is_stored_with_its_id_and_sent_as_a_modal():
     frame = respondent.frames[0]
     assert (frame.content, frame.as_modal) == ("Halfway", True)
     assert not any(frame.as_modal for frame in respondent.frames[1:])
-    row = _stored_rows(interviewer)[0]
+    row = stored_records(respondent.host)[0]
     assert row.timed_message_id == timed.id
 
 
@@ -792,8 +786,8 @@ async def test_resume_does_not_send_a_stored_timed_message_again():
     timed = TimedMessage(message="Halfway", time=10)
     stored = [
         FIRST_ASKED,
-        StoredMessage("a", MessageRole.USER),
-        StoredMessage(
+        record("a", MessageRole.USER),
+        record(
             "Halfway",
             MessageRole.ASSISTANT,
             section=None,
@@ -820,9 +814,7 @@ async def test_resume_sends_a_timed_message_that_fell_due_but_was_never_sent():
     respondent = Respondent({"Second?": ["a"]})
     interviewer = _interviewer(_timed_guide(timed), respondent, previous_time_spent=20)
 
-    await interviewer.process_history(
-        [FIRST_ASKED, StoredMessage("a", MessageRole.USER)]
-    )
+    await interviewer.process_history([FIRST_ASKED, record("a", MessageRole.USER)])
     await interviewer.handle_sections()
 
     assert respondent.asked == ["Halfway", "Second?"]
@@ -833,11 +825,11 @@ async def test_timed_message_due_during_the_last_answer_goes_out_before_the_outr
     timed = TimedMessage(message="Halfway", time=30)
 
     class Slow(Respondent):
-        async def receive_message(self, message_id: int, message_type=None):
+        async def answer(self, request: InputRequested) -> UserMessage:
             # The answer to the last question takes the interview past 30s.
             if self.asked[-1] == "Second?":
                 _overdue(interviewer)
-            return await super().receive_message(message_id, message_type)
+            return await super().answer(request)
 
     respondent = Slow({"First?": ["a"], "Second?": ["a"]})
     interviewer = _interviewer(_timed_guide(timed, outro="Bye"), respondent)
@@ -914,13 +906,12 @@ async def test_an_image_goes_out_by_name_only():
         }
     )
     respondent = Respondent({"What do you see?": ["A cat"]})
-    db = MagicMock()
 
-    await _interviewer(guide, respondent, db).handle_sections()
+    await _interviewer(guide, respondent).handle_sections()
 
     (image,) = [f.image for f in respondent.frames if f.image]
     assert isinstance(image, Image)
     assert image.name == "photo.png"
     assert "data" not in image.model_dump()
-    stored = [c.kwargs.get("image") for c in db.insert_message.call_args_list]
-    assert [i.name for i in stored if i] == ["photo.png"]
+    stored = [event.image for event in respondent.host.of(MessageEmitted)]
+    assert [i.name for i in stored if isinstance(i, Image)] == ["photo.png"]

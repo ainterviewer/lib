@@ -27,7 +27,6 @@ from ainterviewer.events import (
     MessageEmitted,
     Progress,
     SecurityOverrideAnswer,
-    StatusChanged,
     TaskRecorded,
     UserMessage,
     UserMessageRecorded,
@@ -47,7 +46,6 @@ from ainterviewer.interview_guides.types import (
 from ainterviewer.types import (
     EmbeddingKind,
     InterviewEndReason,
-    InterviewStatus,
     MessageRole,
     MessageType,
 )
@@ -140,7 +138,6 @@ OUTBOUND = [
             message_id=2,
         )
     ),
-    StatusChanged(status=InterviewStatus.INACTIVE, time_spent=3),
     GuideUpdated(guide=guide()),
     Progress(progress=100),
     InterviewEnded(reason=InterviewEndReason.FINISHED),

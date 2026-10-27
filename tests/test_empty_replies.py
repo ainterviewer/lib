@@ -13,6 +13,7 @@ from ainterviewer.exceptions import (
     ModelUnavailable,
     UnavailableReason,
 )
+from tests.fakes import recorded_tasks
 from tests.test_probe_steering import _generate, _setup
 
 EMPTY = EmptyReplyError("m returned no text: finish reason 'length'")
@@ -20,9 +21,9 @@ EMPTY = EmptyReplyError("m returned no text: finish reason 'length'")
 
 def _tasks(interviewer, task: str) -> list[dict]:
     return [
-        call.kwargs
-        for call in interviewer.db.insert_task.call_args_list
-        if call.kwargs["task"] == task
+        recorded
+        for recorded in recorded_tasks(interviewer.host)
+        if recorded["task"] == task
     ]
 
 
