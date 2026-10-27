@@ -26,12 +26,7 @@ from ainterviewer.interview_guides.history import HistoryRecord
 from ainterviewer.interview_guides.media import Image
 from ainterviewer.interview_guides.survey_items import SurveyItem
 from ainterviewer.interview_guides.types import SecurityIntervention, SecurityOverride
-from ainterviewer.types import (
-    InterviewEndReason,
-    InterviewStatus,
-    LanguageCode,
-    MessageType,
-)
+from ainterviewer.types import InterviewEndReason, LanguageCode, MessageType
 
 # Bump on a breaking change to any event, together with an upgrade in
 # `ainterviewer.compat`.
@@ -109,6 +104,9 @@ class MessageEmitted(_Event):
     content: str
     message_type: MessageType = MessageType.TEXT
     can_answer: bool = True
+    # Whether the respondent may skip this question (the guide's `can_skip`).
+    # A skip sent for one that cannot be is ignored.
+    can_skip: bool = True
     include_in_history: bool = True
     survey_item: SurveyItem | None = None
     image: Image | list[Image] | None = None
@@ -131,8 +129,12 @@ class MessageEmitted(_Event):
     progress: float | None = Field(default=None, ge=0, le=100)
     is_probe: bool = False
     user_image: bool = False
-    # The guide question this asks, as its main question or one of its probes;
-    # None for anything else (introduction, outro, timed messages).
+    # The ids of the guide section and question `section` / `main_question`
+    # are a place of. The place is only a position in this interview's copy
+    # of the guide, which shuffling reorders and a new version moves; the ids
+    # are the same in every copy. A probe carries its main question's id, and
+    # a message outside any question (introduction, outro) none.
+    section_id: UUID | None = None
     question_id: UUID | None = None
 
 
@@ -165,6 +167,9 @@ class UserMessageRecorded(_Event):
     section: int | None = None
     main_question: int | None = None
     sub_question: int | None = None
+    # As on `MessageEmitted`: the ids of the section and question answered.
+    section_id: UUID | None = None
+    question_id: UUID | None = None
     include_in_history: bool = True
 
 
@@ -195,13 +200,6 @@ class ChunkEmitted(_Event):
     chunk: EmbeddingChunk
 
 
-class StatusChanged(_Event):
-    type: Literal["status_changed"] = "status_changed"
-    status: InterviewStatus
-    # Seconds spent in this session.
-    time_spent: int = 0
-
-
 class GuideUpdated(_Event):
     """The engine extended the interview's guide, e.g. with a generated
     question. Replaces the guide the host passes in `Init` from now on."""
@@ -216,7 +214,13 @@ class Progress(_Event):
 
 
 class InterviewEnded(_Event):
-    """The interview is complete; nothing follows."""
+    """The interview is complete; nothing follows.
+
+    The only status the engine reports. Whether a session is active, when it
+    stopped and how long it took are the host's to record: it owns the
+    connection, and a session can end -- a crash, a dropped socket -- without
+    the engine being able to say so.
+    """
 
     type: Literal["interview_ended"] = "interview_ended"
     reason: InterviewEndReason
@@ -243,7 +247,6 @@ type OutboundEvent = Annotated[
     | UserMessageRecorded
     | TaskRecorded
     | ChunkEmitted
-    | StatusChanged
     | GuideUpdated
     | Progress
     | InterviewEnded

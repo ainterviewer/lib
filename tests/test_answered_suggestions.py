@@ -11,6 +11,7 @@ from ainterviewer.agents.classification_agent import (
 )
 from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
 from ainterviewer.interview_guides.history import HistoryMessage, Turn
+from tests.fakes import recorded_tasks
 from tests.test_condition_branches import Respondent, _interviewer
 from tests.test_interview_loop import _plain_guide
 
@@ -61,7 +62,7 @@ async def test_the_dropped_suggestions_are_logged():
 
     await _suggested_probes(interviewer, question)
 
-    task = interviewer.db.insert_task.call_args.kwargs
+    task = recorded_tasks(interviewer.host)[-1]
     assert task["task"] == "answered_suggestions"
     assert task["response"] == '["When?"]'
 

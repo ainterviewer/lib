@@ -9,14 +9,14 @@ calls made one after another time out instead of passing.
 
 import asyncio
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
 from ainterviewer.agents.config import AgentConfigs
 from ainterviewer.config import InterviewConfig
+from ainterviewer.events import InputRequested, MessageEmitted, UserMessage
 from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
-from ainterviewer.interfaces import OutgoingMessage
 from ainterviewer.interview import AInterviewer
 from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.interview_guides.conditions import (
@@ -27,7 +27,7 @@ from ainterviewer.interview_guides.conditions import (
     QuestionContext,
 )
 from ainterviewer.interview_guides.types import ConditionAction, ConditionTrigger
-from ainterviewer.types import MessageType
+from tests.fakes import FakeHost, recorded_tasks
 
 UNAVAILABLE = ModelUnavailable("test", UnavailableReason.BUSY, retry_after=5)
 
@@ -224,15 +224,24 @@ GUIDE = InterviewGuide.model_validate(
 
 
 class Respondent:
+    """Answers every question with the same reply, and keeps what it was
+    asked."""
+
     def __init__(self):
-        self.asked: list[str] = []
+        self.host = FakeHost(self.answer)
 
-    async def send_data(self, data) -> None:
-        if isinstance(data, OutgoingMessage):
-            self.asked.append(data.content)
+    async def answer(self, request: InputRequested) -> UserMessage:
+        return UserMessage(
+            message_id=request.message_id, content="I study at the university"
+        )
 
-    async def receive_message(self, message_id: int, message_type=None):
-        return "I study at the university", message_type or MessageType.TEXT, None
+    @property
+    def asked(self) -> list[str]:
+        return [
+            event.content
+            for event in self.host.of(MessageEmitted)
+            if not event.skipped_by_condition
+        ]
 
 
 @pytest.fixture(autouse=True)
@@ -240,13 +249,9 @@ def no_sleep(monkeypatch):
     monkeypatch.setattr("ainterviewer.interview.asyncio.sleep", AsyncMock())
 
 
-def _interviewer(classifier: GatedClassifier, respondent: Respondent, db: MagicMock):
+def _interviewer(classifier: GatedClassifier, respondent: Respondent):
     interviewer = AInterviewer(
-        io=MagicMock(
-            send_data=AsyncMock(side_effect=respondent.send_data),
-            receive_message=AsyncMock(side_effect=respondent.receive_message),
-        ),
-        db=db,
+        host=respondent.host,
         interview_guide=GUIDE.model_copy(deep=True),
         config=InterviewConfig.model_validate({}),
         agent_configs=AgentConfigs.model_validate({}),
@@ -260,17 +265,17 @@ def _interviewer(classifier: GatedClassifier, respondent: Respondent, db: MagicM
 @pytest.mark.anyio
 async def test_conditions_due_together_run_at_once():
     classifier = GatedClassifier(2, {"employed": False, "student": True})
-    respondent, db = Respondent(), MagicMock()
+    respondent = Respondent()
 
-    await _interviewer(classifier, respondent, db).handle_sections()
+    await _interviewer(classifier, respondent).handle_sections()
 
     assert respondent.asked == ["Where do you work?"]
     evaluations = [
-        call
-        for call in db.insert_task.call_args_list
-        if call.kwargs["task"] == "evaluate_condition"
+        task
+        for task in recorded_tasks(respondent.host)
+        if task["task"] == "evaluate_condition"
     ]
-    assert sorted(call.kwargs["response"] for call in evaluations) == [
+    assert sorted(task["response"] for task in evaluations) == [
         "False",
         "True",
     ]
@@ -279,10 +284,10 @@ async def test_conditions_due_together_run_at_once():
 @pytest.mark.anyio
 async def test_an_unavailable_model_comes_out_unwrapped():
     classifier = GatedClassifier(2, {"employed": UNAVAILABLE})
-    respondent, db = Respondent(), MagicMock()
+    respondent = Respondent()
 
     with pytest.raises(ModelUnavailable) as raised:
-        await _interviewer(classifier, respondent, db).handle_sections()
+        await _interviewer(classifier, respondent).handle_sections()
     await _let_cancellations_land()
 
     assert raised.value is UNAVAILABLE

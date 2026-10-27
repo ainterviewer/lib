@@ -10,6 +10,7 @@ from ainterviewer.agents.prompts.agent_prompts import ReformulationAgentPrompts
 from ainterviewer.agents.reformulation_agent import ReformulationAgent
 from ainterviewer.interview_guides.history import HistoryMessage, Turn
 from ainterviewer.types import LanguageCode
+from tests.fakes import recorded_tasks
 from tests.test_condition_branches import Respondent, _interviewer
 from tests.test_interview_loop import _plain_guide
 
@@ -92,9 +93,9 @@ async def test_the_reformulation_is_logged_with_its_own_model():
     await _reformulate(interviewer, question, reason="already_answered")
 
     [task] = [
-        call.kwargs
-        for call in interviewer.db.insert_task.call_args_list
-        if call.kwargs["task"] == "reformulate_question"
+        task
+        for task in recorded_tasks(interviewer.host)
+        if task["task"] == "reformulate_question"
     ]
     assert task["model"] == "reformulation-model"
     assert task["reason"] == "already_answered"

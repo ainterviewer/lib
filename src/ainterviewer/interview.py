@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any, NoReturn, Self
 from uuid import UUID
 
-from jinja2 import BaseLoader
+from jinja2 import BaseLoader, ChoiceLoader, DictLoader, PackageLoader
 from pydantic import UUID4
 
 from ainterviewer.agents import (
@@ -33,6 +33,20 @@ from ainterviewer.embedding import (
     message_chunk,
     qa_pair_chunk,
 )
+from ainterviewer.events import (
+    ChunkEmitted,
+    GuideUpdated,
+    Init,
+    InputKind,
+    InputRequested,
+    InterviewEnded,
+    MessageEmitted,
+    Progress,
+    SecurityOverrideAnswer,
+    TaskRecorded,
+    UserMessage,
+    UserMessageRecorded,
+)
 from ainterviewer.exceptions import (
     EmptyReplyError,
     EndInterviewCondition,
@@ -42,14 +56,7 @@ from ainterviewer.exceptions import (
     SkipQuestionException,
     SkipSectionCondition,
 )
-from ainterviewer.interfaces import (
-    EmbeddingProtocol,
-    IOProtocol,
-    OutgoingData,
-    OutgoingMessage,
-    PersistenceProtocol,
-    StoredMessage,
-)
+from ainterviewer.interfaces import EngineHost
 from ainterviewer.interview_guides import (
     ConditionBlock,
     Image,
@@ -68,6 +75,7 @@ from ainterviewer.interview_guides.conditions import (
 )
 from ainterviewer.interview_guides.history import (
     HistoryMessage,
+    HistoryRecord,
     ImageHistory,
     InterviewHistory,
     Turn,
@@ -90,7 +98,6 @@ from ainterviewer.interview_guides.types import (
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import (
     InterviewEndReason,
-    InterviewStatus,
     LanguageCode,
     MessageRole,
     MessageType,
@@ -109,8 +116,7 @@ def _normalized(text: str) -> str:
 class AInterviewer:
     def __init__(
         self,
-        io: IOProtocol,
-        db: PersistenceProtocol,
+        host: EngineHost,
         interview_guide: InterviewGuide,
         config: InterviewConfig,
         agent_configs: AgentConfigs,
@@ -120,7 +126,6 @@ class AInterviewer:
         template_loader: BaseLoader | None = None,
         language: LanguageCode = "EN",
         referable_values: dict[str, Any] | None = None,
-        embedder: EmbeddingProtocol | None = None,
         chunk_policy: ChunkPolicy = DEFAULT_POLICY,
     ):
         self.interview_started = datetime.now(UTC)
@@ -133,8 +138,7 @@ class AInterviewer:
         # database whenever a section or question is generated.
         self.sent_timed_messages: set[UUID] = set()
 
-        self.io: IOProtocol = io
-        self.db: PersistenceProtocol = db
+        self.host: EngineHost = host
 
         self.config: InterviewConfig = config
 
@@ -152,9 +156,6 @@ class AInterviewer:
         self.language: LanguageCode = language
         self.translation = language if language != "EN" else None
 
-        # Optional: when left unset the interview emits no embedding chunks at
-        # all, which is how the synthetic test runner opts out.
-        self.embedder: EmbeddingProtocol | None = embedder
         # Decides which text is embeddable and how it is rendered. Whatever a
         # consumer passes here must be the same policy its backfill uses, or the
         # two paths produce different text for the same chunk.
@@ -240,30 +241,26 @@ class AInterviewer:
                 language=language,
             )
 
-    async def __aenter__(self) -> Self:
-        self.db.update_interview_status(
-            self.project_id,
-            self.interview_id,
-            status=InterviewStatus.ACTIVE,
+    @classmethod
+    def from_init(cls, host: EngineHost, init: Init) -> Self:
+        """The interviewer for the session `init` describes."""
+        return cls(
+            host=host,
+            interview_guide=init.guide,
+            config=init.config,
+            agent_configs=init.agent_configs,
+            project_id=init.project_id,
+            interview_id=init.interview_id,
+            previous_time_spent=init.previous_time_spent,
+            template_loader=ChoiceLoader(
+                [
+                    DictLoader(init.prompt_overrides),
+                    PackageLoader("ainterviewer.agents.prompts.templates", "EN"),
+                ]
+            ),
+            language=init.language,
+            referable_values=init.referable_values,
         )
-
-        return self
-
-    async def __aexit__(self, exc_type, exc_value, traceback):
-        # A check still running when the interview stops -- it failed, or the
-        # respondent left mid-answer -- has nobody left to act on its decision,
-        # and its error would go unretrieved.
-        self.cancel_security_check()
-
-        if not self.interview_history.is_finished:
-            self.db.update_interview_status(
-                self.project_id,
-                self.interview_id,
-                status=InterviewStatus.INACTIVE,
-                time_spent=self.time_spent,
-            )
-
-        return False
 
     @property
     def time_spent(self) -> int:
@@ -271,7 +268,7 @@ class AInterviewer:
         return int((datetime.now(UTC) - self.interview_started).total_seconds())
 
     async def _emit_chunk(self, chunk: EmbeddingChunk | None) -> None:
-        """Hand a chunk to the embedder, if there is one and there is a chunk.
+        """Hand a chunk to the host, if there is one.
 
         Never raises: this sits on the interview's critical path, and an
         unreachable embedding backend must cost the respondent nothing. What is
@@ -279,11 +276,11 @@ class AInterviewer:
         messages later, which is the reason the chunk rules live in
         `ainterviewer.embedding` rather than in either caller.
         """
-        if self.embedder is None or chunk is None:
+        if chunk is None:
             return
 
         try:
-            await self.embedder.embed_chunk(chunk)
+            await self.host.emit(ChunkEmitted(chunk=chunk))
         except Exception:
             logger.warning(
                 "Failed to emit %s embedding chunk for interview %s",
@@ -294,9 +291,6 @@ class AInterviewer:
 
     async def _emit_qa_pair(self) -> None:
         """Emit the question group the interview just finished with."""
-        if self.embedder is None:
-            return
-
         section_index = self.interview_history.current_section_index
         question_index = self.interview_history.current_question_index
 
@@ -321,36 +315,16 @@ class AInterviewer:
         )
 
     async def receive_data(self, can_skip: bool = True) -> str:
-        # The IO layer cannot work out what kind of answer it is receiving --
-        # the respondent's client submits a closed answer in the same frame as
-        # free text -- so the type is declared here, from the turn the answer
-        # lands on.
+        # The host cannot work out what kind of answer it is receiving -- the
+        # respondent's client submits a closed answer in the same frame as free
+        # text -- so the kind is declared here, from the turn the answer lands
+        # on.
         turn = self.interview_history.current_turn
-
-        message_type_to_receive = (
-            MessageType.SURVEY_ITEM
+        expects = (
+            InputKind.SURVEY_ITEM
             if turn is not None and turn.survey_item is not None
-            else None
+            else InputKind.FREE_TEXT
         )
-
-        while True:
-            text, message_type_received, audio_file = await self.io.receive_message(
-                message_id=self.interview_history.current_message_id + 1,
-                message_type=message_type_to_receive,
-            )
-
-            processed_text = await self.preprocess_answer(text)
-
-            # The client offers no Skip for a question that cannot be skipped,
-            # so one arriving anyway is a stale or tampered client. Dropped
-            # before it is stored: the question is still waiting on an answer.
-            if can_skip or processed_text != CustomToken.skip_question:
-                break
-
-            logger.warning(
-                "Ignored a skip of a question that cannot be skipped in interview %s",
-                self.interview_id,
-            )
 
         # Read before the answer is added to the history, which advances them.
         message_id = self.interview_history.current_message_id + 1
@@ -359,19 +333,45 @@ class AInterviewer:
         sub_question = self.interview_history.current_probe_index
 
         section_id, question_id = self.interview_guide.ids_at(section, main_question)
-        self.db.insert_message(
-            message_id=message_id,
-            content=processed_text,
-            message_type=message_type_received,
-            audio_file=audio_file,
-            role=MessageRole.USER,
-            section=section,
-            main_question=main_question,
-            sub_question=sub_question,
-            section_id=section_id,
-            question_id=question_id,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
+
+        while True:
+            answer = await self.next_input(
+                InputRequested(message_id=message_id, expects=expects), UserMessage
+            )
+
+            # The client offers no Skip for a question that cannot be skipped,
+            # so one arriving anyway is a stale or tampered client. Dropped
+            # before it is stored: the question is still waiting on an answer.
+            if can_skip or not answer.skip:
+                break
+
+            logger.warning(
+                "Ignored a skip of a question that cannot be skipped in interview %s",
+                self.interview_id,
+            )
+
+        # A skip is recorded as the control token, which is how stored
+        # interviews have always marked a skipped question.
+        text = CustomToken.skip_question if answer.skip else answer.content
+        message_type = (
+            MessageType.SURVEY_ITEM
+            if expects == InputKind.SURVEY_ITEM
+            else answer.message_type
+        )
+
+        processed_text = await self.preprocess_answer(text)
+
+        await self.host.emit(
+            UserMessageRecorded(
+                message_id=message_id,
+                content=processed_text,
+                message_type=message_type,
+                section=section,
+                main_question=main_question,
+                sub_question=sub_question,
+                section_id=section_id,
+                question_id=question_id,
+            )
         )
 
         self.interview_history.add_answer(HistoryMessage(message=processed_text))
@@ -383,7 +383,7 @@ class AInterviewer:
                 message_id=message_id,
                 content=processed_text,
                 role=MessageRole.USER,
-                message_type=message_type_received,
+                message_type=message_type,
                 language=self.language,
                 section=section,
                 main_question=main_question,
@@ -393,6 +393,26 @@ class AInterviewer:
         )
 
         return processed_text
+
+    async def next_input[T: UserMessage | SecurityOverrideAnswer](
+        self, request: InputRequested, expected: type[T]
+    ) -> T:
+        """Puts `request` to the respondent and returns their answer, which
+        must be of the `expected` kind and answer this request."""
+        answer = await self.host.next_input(request)
+
+        if not isinstance(answer, expected):
+            raise TypeError(
+                f"Expected {expected.__name__} for {request.expects}, "
+                f"got {type(answer).__name__}"
+            )
+        if answer.message_id != request.message_id:
+            raise ValueError(
+                f"Answer to message {answer.message_id}, "
+                f"expected one to {request.message_id}"
+            )
+
+        return answer
 
     async def send_data(
         self,
@@ -410,9 +430,9 @@ class AInterviewer:
         question_id: UUID | None = None,
         security_intervention: SecurityIntervention | None = None,
     ) -> None:
-        """Stores a message and sends it."""
-        await self.io.send_data(
-            self.store_data(
+        """Emits a message; the host stores it and shows it."""
+        await self.host.emit(
+            self.message_event(
                 text,
                 can_answer=can_answer,
                 can_skip=can_skip,
@@ -429,7 +449,7 @@ class AInterviewer:
             )
         )
 
-    def store_data(
+    def message_event(
         self,
         text: str,
         can_answer: bool = True,
@@ -447,11 +467,12 @@ class AInterviewer:
         question_id: UUID | None = None,
         security_intervention: SecurityIntervention | None = None,
         suggested_probe: str | None = None,
-    ) -> OutgoingData | OutgoingMessage:
-        """Stores a message and returns what to send for it.
+    ) -> MessageEmitted:
+        """The event for a message sent at the point the interview has reached.
 
-        Synchronous, so that several messages stored one after another cannot
-        be separated by a cancelled session: see `ask_question`.
+        Synchronous, and taking its id from the history, so that several
+        messages can be built one after another and emitted back to back:
+        see `ask_question`.
         """
         section, main_question, sub_question = (
             (
@@ -465,7 +486,7 @@ class AInterviewer:
         section_id, place_question_id = self.interview_guide.ids_at(
             section, main_question
         )
-        message_id = self.db.insert_message(
+        return MessageEmitted(
             message_id=self.interview_history.current_message_id,
             content=text,
             message_type=MessageType.TEXT
@@ -473,7 +494,6 @@ class AInterviewer:
             else MessageType.SURVEY_ITEM,
             can_answer=can_answer,
             include_in_history=include_in_history,
-            role=MessageRole.ASSISTANT,
             survey_item=survey_item,
             image=image,
             section=section,
@@ -488,37 +508,28 @@ class AInterviewer:
             is_introduction=is_introduction,
             outro=outro,
             timed_message_id=timed_message_id,
+            as_modal=as_modal,
+            can_skip=can_skip,
             security_intervention=security_intervention,
             suggested_probe=suggested_probe,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
+            progress=self.calculate_progress(questions_asked)
+            if questions_asked
+            else None,
+            is_probe=bool(self.interview_history.current_probe_index),
+            user_image=user_image,
         )
 
-        if text in CustomToken:
-            data = OutgoingData(content=text)
-        else:
-            if questions_asked:
-                progress = self.calculate_progress(questions_asked)
-            else:
-                progress = None
+    async def emit_messages(self, *messages: MessageEmitted) -> None:
+        """Emits `messages` back to back, with nothing else awaited in between.
 
-            data = OutgoingMessage(
-                content=text,
-                survey_item=survey_item,
-                image=image,
-                user_image=user_image,
-                message_id=message_id,
-                role=MessageRole.ASSISTANT,
-                can_answer=can_answer,
-                can_skip=can_skip,
-                progress=progress,
-                is_probe=bool(self.interview_history.current_probe_index),
-                question_id=question_id,
-                as_modal=as_modal,
-                security_intervention=security_intervention,
-            )
-
-        return data
+        The host stores each message as it arrives, so messages that only make
+        sense together -- timed messages and the question they go out with --
+        must reach it together: a session that stopped between them would leave
+        a resume unable to tell which question or probe was next. Pacing them
+        for the respondent to read is the client's.
+        """
+        for message in messages:
+            await self.host.emit(message)
 
     async def send_progress(
         self,
@@ -534,17 +545,23 @@ class AInterviewer:
                 "Must either provide questions_asked or set finished to True"
             )
 
-        payload = OutgoingData(progress=progress)
-
-        await self.io.send_data(payload)
+        await self.host.emit(Progress(progress=progress))
 
     def calculate_progress(self, questions_asked: int):
         return questions_asked / self.interview_guide.n_total_questions * 100
 
-    async def interview(self, interview_history: list | None = None):
-        """
-        Main entry point for the interview process
-        """
+    async def interview(self, interview_history: list[HistoryRecord] | None = None):
+        """Main entry point: runs the interview, or resumes it from
+        `interview_history`, until it ends or fails."""
+        try:
+            await self._interview(interview_history)
+        finally:
+            # A check still running when the interview stops -- it failed, or
+            # the respondent left mid-answer -- has nobody left to act on its
+            # decision, and its error would go unretrieved.
+            self.cancel_security_check()
+
+    async def _interview(self, interview_history: list[HistoryRecord] | None):
 
         if not interview_history and (intro := self.interview_guide.introduction):
             await self.handle_intro(intro)
@@ -559,8 +576,8 @@ class AInterviewer:
 
             # One that fell due during the last answer has no question left to
             # go out with.
-            await self.send_timed_messages(
-                self.store_timed_messages(await self.due_timed_messages())
+            await self.emit_messages(
+                *self.timed_message_events(await self.due_timed_messages())
             )
         except EndInterviewCondition:
             end_reason = (
@@ -613,21 +630,7 @@ class AInterviewer:
 
         await self.send_progress(None, finished=True)
 
-        self.db.update_interview_status(
-            self.project_id,
-            self.interview_id,
-            status=InterviewStatus.COMPLETED,
-            time_spent=self.time_spent,
-            end_reason=end_reason,
-        )
-
         self.interview_history.is_finished = True
-
-        await self.send_data(
-            CustomToken.end_of_interview,
-            with_interview_structure=False,
-            can_answer=False,
-        )
 
         await self._emit_chunk(
             interview_chunk(
@@ -639,15 +642,13 @@ class AInterviewer:
             )
         )
 
-    async def process_history(self, interview_history: list):
+        await self.host.emit(InterviewEnded(reason=end_reason))
+
+    async def process_history(self, interview_history: list[HistoryRecord]):
         # FIXME:
         # - Fix image replay
         # If an image has failed being send, the primer might be the last
         # message and the interview stuck.
-
-        # TODO:
-        # - The data class for the stored interviews should be a part of this
-        # library, so we can use it in this function
 
         message = self.interview_history.process_history(
             interview_history, self.interview_guide
@@ -773,7 +774,7 @@ class AInterviewer:
         return True
 
     @staticmethod
-    def is_settled(message: StoredMessage) -> bool:
+    def is_settled(message: HistoryRecord) -> bool:
         """True when the stored message the history stopped at needs neither
         an answer nor probes, as `handle_question` would have moved on from it:
 
@@ -803,7 +804,7 @@ class AInterviewer:
 
     @staticmethod
     def last_security_intervention(
-        interview_history: list,
+        interview_history: list[HistoryRecord],
     ) -> tuple[SecurityIntervention, SecurityOverride | None] | None:
         """The security intervention the interview stopped at, if any, with the
         respondent's answer to it if they gave one."""
@@ -873,26 +874,25 @@ class AInterviewer:
         section_id, _ = self.interview_guide.ids_at(
             self.interview_history.current_section_index, None
         )
-        self.db.insert_message(
-            message_id=self.interview_history.current_message_id,
-            content=content,
-            message_type=MessageType.TEXT
-            if not survey_item
-            else MessageType.SURVEY_ITEM,
-            can_answer=can_answer,
-            include_in_history=include_in_history,
-            role=MessageRole.ASSISTANT,
-            survey_item=survey_item,
-            image=image,
-            section=self.interview_history.current_section_index,
-            main_question=self.interview_history.current_question_index,
-            sub_question=self.interview_history.current_probe_index,
-            section_id=section_id,
-            question_id=question.id,
-            is_introduction=False,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            skipped_by_condition=True,
+        # Never shown, only recorded.
+        await self.host.emit(
+            MessageEmitted(
+                message_id=self.interview_history.current_message_id,
+                content=content,
+                message_type=MessageType.TEXT
+                if not survey_item
+                else MessageType.SURVEY_ITEM,
+                can_answer=can_answer,
+                include_in_history=include_in_history,
+                survey_item=survey_item,
+                image=image,
+                section=self.interview_history.current_section_index,
+                main_question=self.interview_history.current_question_index,
+                sub_question=self.interview_history.current_probe_index,
+                section_id=section_id,
+                skipped_by_condition=True,
+                question_id=question.id,
+            )
         )
 
     async def handle_sections(self):
@@ -935,12 +935,16 @@ class AInterviewer:
             self.interview_guide.question_sections.append(section)
             self.interview_guide.ai_generated_sections -= 1
 
-            self.db.update_interview_guide(
-                self.project_id, self.interview_id, self.interview_guide
-            )
+            await self.emit_guide()
 
             self.interview_history.add_section(section.description)
             await self.handle_section(section)
+
+    async def emit_guide(self) -> None:
+        # A copy, as the interview goes on changing its guide in place.
+        await self.host.emit(
+            GuideUpdated(guide=self.interview_guide.model_copy(deep=True))
+        )
 
     async def handle_section(
         self, section: QuestionSection[Question], initial_question_index: int = 0
@@ -968,9 +972,7 @@ class AInterviewer:
                 section.questions.append(question)
                 section.ai_generated_questions.n -= 1
 
-                self.db.update_interview_guide(
-                    self.project_id, self.interview_id, self.interview_guide
-                )
+                await self.emit_guide()
 
                 # Appended, so its index is the position it just took.
                 await self.handle_question(
@@ -1117,11 +1119,10 @@ class AInterviewer:
         message = await self.preprocess_message(question_text)
         timed_messages = await self.due_timed_messages()
 
-        # From here until everything is stored nothing may be awaited: a
-        # session cancelled in between -- a reconnect cancels the old one --
-        # would leave the timed messages stored without the question after
-        # them, and a resume could not tell which question or probe was next.
-        timed_payloads = self.store_timed_messages(timed_messages)
+        # Built together and emitted back to back (`emit_messages`): the
+        # timed messages must not reach the host without the question after
+        # them.
+        timed_events = self.timed_message_events(timed_messages)
 
         history_message = HistoryMessage(message=message)
 
@@ -1142,7 +1143,7 @@ class AInterviewer:
             else None,
         )
 
-        payload = self.store_data(
+        event = self.message_event(
             message,
             survey_item=question.survey_item,
             user_image=question.user_image,
@@ -1154,8 +1155,7 @@ class AInterviewer:
             question_id=question.id if isinstance(question, Question) else None,
         )
 
-        await self.send_timed_messages(timed_payloads)
-        await self.io.send_data(payload)
+        await self.emit_messages(*timed_events, event)
 
         if isinstance(question, Question) and question.can_answer is False:
             return CustomToken.no_answer
@@ -1175,8 +1175,8 @@ class AInterviewer:
         message = await self.preprocess_message(probe)
         timed_messages = await self.due_timed_messages()
 
-        # Nothing awaited until everything is stored, as in `ask_question`.
-        timed_payloads = self.store_timed_messages(timed_messages)
+        # Emitted together, as in `ask_question`.
+        timed_events = self.timed_message_events(timed_messages)
 
         history_message = HistoryMessage(message=message)
 
@@ -1184,7 +1184,7 @@ class AInterviewer:
             probe=Turn(question=history_message, suggested_probe=suggested_probe)
         )
 
-        payload = self.store_data(
+        event = self.message_event(
             message,
             user_image=question.user_image,
             can_answer=question.can_answer,
@@ -1194,8 +1194,7 @@ class AInterviewer:
             suggested_probe=suggested_probe,
         )
 
-        await self.send_timed_messages(timed_payloads)
-        await self.io.send_data(payload)
+        await self.emit_messages(*timed_events, event)
 
         if isinstance(question, Question) and question.can_answer is False:
             return CustomToken.no_answer
@@ -1240,20 +1239,21 @@ class AInterviewer:
             for tm in due
         ]
 
-    def store_timed_messages(
+    def timed_message_events(
         self, timed_messages: list[tuple[TimedMessage, str]]
-    ) -> list[OutgoingData | OutgoingMessage]:
-        """Stores timed messages and returns what to send for them; for
-        `send_timed_messages` to send before the question or probe they precede.
+    ) -> list[MessageEmitted]:
+        """The events for timed messages, to emit with the question or probe
+        they precede (`emit_messages`).
 
-        Stored counts as sent: a reconnect replays the stored history.
+        Built counts as sent: the host stores what it is sent, and a reconnect
+        replays the stored history.
         """
-        payloads = []
+        events = []
 
         for tm, text in timed_messages:
             self.interview_history.timed_messages.append(HistoryMessage(message=text))
-            payloads.append(
-                self.store_data(
+            events.append(
+                self.message_event(
                     text,
                     can_answer=False,
                     include_in_history=tm.include_in_history,
@@ -1264,16 +1264,7 @@ class AInterviewer:
             )
             self.sent_timed_messages.add(tm.id)
 
-        return payloads
-
-    async def send_timed_messages(
-        self, timed_payloads: list[OutgoingData | OutgoingMessage]
-    ) -> None:
-        """Sends stored timed messages, each given time to be read."""
-        for timed_payload in timed_payloads:
-            await self.io.send_data(timed_payload)
-            # TODO: Move sleep to frontend
-            await asyncio.sleep(2.5)
+        return events
 
     @staticmethod
     def reads_own_answer(condition: Condition, carrier: QuestionIndex) -> bool:
@@ -1379,17 +1370,17 @@ class AInterviewer:
             contexts, condition
         )
 
-        self.db.insert_task(
-            message_id=self.interview_history.current_message_id,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            task="evaluate_condition",
-            content=condition.model_dump_json(),
-            response=str(condition_triggered),
-            # "<section>:<question>", both zero-based, matching the indices on a
-            # message. A rule checked before its question is asked is written
-            # against the *previous* question's last message.
-            context=f"{carrier[0]}:{carrier[1]}",
+        await self.host.emit(
+            TaskRecorded(
+                message_id=self.interview_history.current_message_id,
+                task="evaluate_condition",
+                content=condition.model_dump_json(),
+                response=str(condition_triggered),
+                # "<section>:<question>", both zero-based, matching the indices on a
+                # message. A rule checked before its question is asked is written
+                # against the *previous* question's last message.
+                context=f"{carrier[0]}:{carrier[1]}",
+            )
         )
 
         return condition_triggered is True
@@ -1452,28 +1443,28 @@ class AInterviewer:
             # with no `reason`, so it reads as "nothing triggered" everywhere
             # a triggered decision is looked for.
             logger.exception("Security check failed in interview %s", self.interview_id)
-            self.db.insert_task(
-                message_id=message_id,
-                interview_id=self.interview_id,
-                project_id=self.project_id,
-                task="assess_security",
-                response=json.dumps({"error": f"{type(error).__name__}: {error}"}),
-                model=security_agent.model,
-                time_spend=int(time.time() - start_time),
+            await self.host.emit(
+                TaskRecorded(
+                    message_id=message_id,
+                    task="assess_security",
+                    response=json.dumps({"error": f"{type(error).__name__}: {error}"}),
+                    model=security_agent.model,
+                    time_spend=int(time.time() - start_time),
+                )
             )
             return None
 
         triggered = result.most_severe
 
-        self.db.insert_task(
-            message_id=message_id,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            task="assess_security",
-            reason=triggered.decision.name if triggered else None,
-            response=result.assessment.model_dump_json(),
-            model=security_agent.model,
-            time_spend=int(time.time() - start_time),
+        await self.host.emit(
+            TaskRecorded(
+                message_id=message_id,
+                task="assess_security",
+                reason=triggered.decision.name if triggered else None,
+                response=result.assessment.model_dump_json(),
+                model=security_agent.model,
+                time_spend=int(time.time() - start_time),
+            )
         )
 
         return triggered
@@ -1521,20 +1512,19 @@ class AInterviewer:
         shown."""
         message_id = self.interview_history.current_message_id + 1
 
-        text, _, _ = await self.io.receive_message(
-            message_id=message_id,
-            message_type=MessageType.SECURITY_OVERRIDE,
+        answer = await self.next_input(
+            InputRequested(message_id=message_id, expects=InputKind.SECURITY_OVERRIDE),
+            SecurityOverrideAnswer,
         )
-        override = SecurityOverride(text)
+        override = answer.answer
 
-        self.db.insert_message(
-            message_id=message_id,
-            content=override,
-            message_type=MessageType.SECURITY_OVERRIDE,
-            role=MessageRole.USER,
-            include_in_history=False,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
+        await self.host.emit(
+            UserMessageRecorded(
+                message_id=message_id,
+                content=override,
+                message_type=MessageType.SECURITY_OVERRIDE,
+                include_in_history=False,
+            )
         )
         self.interview_history.security_messages.append(
             HistoryMessage(message=override)
@@ -1731,15 +1721,15 @@ class AInterviewer:
                     exc_info=True,
                 )
                 response = json.dumps({"error": f"{type(error).__name__}: {error}"})
-            self.db.insert_task(
-                message_id=self.interview_history.current_message_id + 1,
-                interview_id=self.interview_id,
-                project_id=self.project_id,
-                task="dice_probe",
-                reason=strategy,
-                response=response,
-                time_spend=int(time.time() - start_time),
-                model=self.probing_agent.model,
+            await self.host.emit(
+                TaskRecorded(
+                    message_id=self.interview_history.current_message_id + 1,
+                    task="dice_probe",
+                    reason=strategy,
+                    response=response,
+                    time_spend=int(time.time() - start_time),
+                    model=self.probing_agent.model,
+                )
             )
 
         start_time = time.time()
@@ -1758,14 +1748,14 @@ class AInterviewer:
             # Asked, an empty probe leaves the respondent to answer nothing.
             # The question has had the probes it is going to get.
             logger.exception("No probe was written in interview %s", self.interview_id)
-            self.db.insert_task(
-                message_id=self.interview_history.current_message_id + 1,
-                interview_id=self.interview_id,
-                project_id=self.project_id,
-                task="generate_probe",
-                response=json.dumps({"error": f"{type(error).__name__}: {error}"}),
-                time_spend=int(time.time() - start_time),
-                model=self.probing_agent.model,
+            await self.host.emit(
+                TaskRecorded(
+                    message_id=self.interview_history.current_message_id + 1,
+                    task="generate_probe",
+                    response=json.dumps({"error": f"{type(error).__name__}: {error}"}),
+                    time_spend=int(time.time() - start_time),
+                    model=self.probing_agent.model,
+                )
             )
             return None
 
@@ -1813,16 +1803,16 @@ class AInterviewer:
                 "error": f"{type(error).__name__}: {error}",
             }
 
-        self.db.insert_task(
-            message_id=self.interview_history.current_message_id + 1,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            task="suggested_probe",
-            reason=steering,
-            content=json.dumps(suggestions),
-            response=json.dumps(response),
-            time_spend=int(time.time() - start_time),
-            model=self.probing_agent.model,
+        await self.host.emit(
+            TaskRecorded(
+                message_id=self.interview_history.current_message_id + 1,
+                task="suggested_probe",
+                reason=steering,
+                content=json.dumps(suggestions),
+                response=json.dumps(response),
+                time_spend=int(time.time() - start_time),
+                model=self.probing_agent.model,
+            )
         )
 
         return picked
@@ -1870,14 +1860,14 @@ class AInterviewer:
 
         time_spend = time.time() - start_time
 
-        self.db.insert_task(
-            message_id=self.interview_history.current_message_id + 1,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            task="has_question_been_answered",
-            content=question,
-            response=str(response),
-            time_spend=int(time_spend),
+        await self.host.emit(
+            TaskRecorded(
+                message_id=self.interview_history.current_message_id + 1,
+                task="has_question_been_answered",
+                content=question,
+                response=str(response),
+                time_spend=int(time_spend),
+            )
         )
 
         return response
@@ -1932,14 +1922,14 @@ class AInterviewer:
             logger.exception("Classifying answered suggestions failed")
             return suggestions
 
-        self.db.insert_task(
-            message_id=self.interview_history.current_message_id + 1,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            task="answered_suggestions",
-            content=json.dumps(suggestions),
-            response=json.dumps(answered),
-            time_spend=int(time.time() - start_time),
+        await self.host.emit(
+            TaskRecorded(
+                message_id=self.interview_history.current_message_id + 1,
+                task="answered_suggestions",
+                content=json.dumps(suggestions),
+                response=json.dumps(answered),
+                time_spend=int(time.time() - start_time),
+            )
         )
 
         return [suggestion for suggestion in suggestions if suggestion not in answered]
@@ -1969,14 +1959,14 @@ class AInterviewer:
 
         time_spend = time.time() - start_time
 
-        self.db.insert_task(
-            message_id=self.interview_history.current_message_id,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            task="has_question_been_exhausted",
-            content=context,
-            response=str(response),
-            time_spend=int(time_spend),
+        await self.host.emit(
+            TaskRecorded(
+                message_id=self.interview_history.current_message_id,
+                task="has_question_been_exhausted",
+                content=context,
+                response=str(response),
+                time_spend=int(time_spend),
+            )
         )
 
         return response
@@ -2001,14 +1991,14 @@ class AInterviewer:
         )
         time_spend = time.time() - now
 
-        self.db.insert_task(
-            message_id=self.interview_history.current_message_id + 1,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            task="contains_refusal",
-            content=current_turn_transcript,
-            response=str(contains_refusal),
-            time_spend=int(time_spend),
+        await self.host.emit(
+            TaskRecorded(
+                message_id=self.interview_history.current_message_id + 1,
+                task="contains_refusal",
+                content=current_turn_transcript,
+                response=str(contains_refusal),
+                time_spend=int(time_spend),
+            )
         )
 
         return contains_refusal
@@ -2052,16 +2042,16 @@ class AInterviewer:
 
         time_spend = time.time() - start_time
 
-        self.db.insert_task(
-            message_id=self.interview_history.current_message_id,
-            interview_id=self.interview_id,
-            project_id=self.project_id,
-            task="reformulate_question",
-            reason=reason,
-            content=question.main_question,
-            response=response,
-            time_spend=int(time_spend),
-            model=self.reformulation_agent.model,
+        await self.host.emit(
+            TaskRecorded(
+                message_id=self.interview_history.current_message_id,
+                task="reformulate_question",
+                reason=reason,
+                content=question.main_question,
+                response=response,
+                time_spend=int(time_spend),
+                model=self.reformulation_agent.model,
+            )
         )
 
         return message

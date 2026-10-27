@@ -16,9 +16,10 @@ from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
 from ainterviewer.interview_guides.history import HistoryMessage, Turn
 from ainterviewer.interview_guides.types import ProbeSteering
 from ainterviewer.types import MessageRole
+from tests.fakes import recorded_tasks, stored_records
 from tests.test_condition_branches import Respondent, _interviewer
-from tests.test_history import StoredMessage
-from tests.test_interview_loop import _plain_guide, _stored_rows
+from tests.test_history import record
+from tests.test_interview_loop import _plain_guide
 
 SUGGESTIONS = ["Why?", "When?", "Who else?"]
 
@@ -113,7 +114,7 @@ async def test_the_pick_is_logged():
 
     await _generate(interviewer, question)
 
-    task = interviewer.db.insert_task.call_args.kwargs
+    task = recorded_tasks(interviewer.host)[-1]
     assert task["task"] == "suggested_probe"
     assert task["reason"] == "strict"
     assert json.loads(task["content"]) == SUGGESTIONS
@@ -130,7 +131,7 @@ async def test_a_failed_pick_asks_the_first_suggestion_as_written():
     assert await _generate(interviewer, question) == SuggestedProbe(
         suggestion="Why?", question="Why?"
     )
-    response = json.loads(interviewer.db.insert_task.call_args.kwargs["response"])
+    response = json.loads(recorded_tasks(interviewer.host)[-1]["response"])
     assert response["error"] == "RuntimeError: model down"
 
 
@@ -145,7 +146,7 @@ async def test_a_missing_model_does_not_ask_the_first_suggestion():
 
     with pytest.raises(ModelUnavailable):
         await _generate(interviewer, question)
-    tasks = [call.kwargs["task"] for call in interviewer.db.insert_task.call_args_list]
+    tasks = [task["task"] for task in recorded_tasks(interviewer.host)]
     assert "suggested_probe" not in tasks
 
 
@@ -270,22 +271,22 @@ async def test_the_suggestion_a_probe_was_asked_from_is_stored():
 
     await interviewer.probe(question, "Section")
 
-    probe, _answer = _stored_rows(interviewer)[-2:]
+    probe, _answer = stored_records(interviewer.host)[-2:]
     assert (probe.content, probe.suggested_probe) == ("Reworded: Why?", "Why?")
 
 
 @pytest.mark.anyio
 async def test_a_resumed_interview_knows_which_suggestion_was_asked():
     stored = [
-        StoredMessage("First?", MessageRole.ASSISTANT),
-        StoredMessage("Yes", MessageRole.USER),
-        StoredMessage(
+        record("First?", MessageRole.ASSISTANT),
+        record("Yes", MessageRole.USER),
+        record(
             "So why was that?",
             MessageRole.ASSISTANT,
             sub_question=1,
             suggested_probe="Why?",
         ),
-        StoredMessage("Not sure", MessageRole.USER, sub_question=1),
+        record("Not sure", MessageRole.USER, sub_question=1),
     ]
     guide = _plain_guide(probes=SUGGESTIONS, probe_steering="reword")
     resumed = _interviewer(guide, Respondent({}))

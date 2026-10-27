@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ainterviewer.agents.types import ProbingStrategy
+from tests.fakes import recorded_tasks
 from tests.test_probe_steering import _generate, _setup
 
 DICE = {
@@ -30,9 +31,9 @@ def _with_dice(strategies):
 
 def _dice_tasks(interviewer) -> list[dict]:
     return [
-        call.kwargs
-        for call in interviewer.db.insert_task.call_args_list
-        if call.kwargs["task"] == "dice_probe"
+        task
+        for task in recorded_tasks(interviewer.host)
+        if task["task"] == "dice_probe"
     ]
 
 
