@@ -19,7 +19,7 @@ from ainterviewer.exceptions import EndInterviewCondition
 from ainterviewer.interview_guides import Image, InterviewGuide, TimedMessage
 from ainterviewer.interview_guides.history import HistoryMessage, HistoryRecord, Turn
 from ainterviewer.types import MessageRole
-from tests.fakes import recorded_tasks, stored_records
+from tests.fakes import recorded_tasks, records
 from tests.test_condition_branches import SKIP, Respondent, _interviewer, _reads
 from tests.test_history import record
 
@@ -707,7 +707,7 @@ async def test_a_timed_message_reaches_the_host_with_the_probe_after_it(monkeypa
     assert isinstance(probe, MessageEmitted)
     assert probe.content == "Why?"
     assert halfway + 1 not in slept_at
-    stored = stored_records(respondent.host)
+    stored = records(respondent.host.events)
     assert [(row.content, row.timed_message_id is not None) for row in stored[-2:]] == [
         ("Halfway", True),
         ("Why?", False),
@@ -765,7 +765,7 @@ async def test_timed_message_is_stored_with_its_id_and_sent_as_a_modal():
     frame = respondent.frames[0]
     assert (frame.content, frame.as_modal) == ("Halfway", True)
     assert not any(frame.as_modal for frame in respondent.frames[1:])
-    row = stored_records(respondent.host)[0]
+    row = records(respondent.host.events)[0]
     assert row.timed_message_id == timed.id
 
 

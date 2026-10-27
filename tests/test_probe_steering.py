@@ -16,7 +16,7 @@ from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
 from ainterviewer.interview_guides.history import HistoryMessage, Turn
 from ainterviewer.interview_guides.types import ProbeSteering
 from ainterviewer.types import MessageRole
-from tests.fakes import recorded_tasks, stored_records
+from tests.fakes import recorded_tasks, records
 from tests.test_condition_branches import Respondent, _interviewer
 from tests.test_history import record
 from tests.test_interview_loop import _plain_guide
@@ -271,7 +271,7 @@ async def test_the_suggestion_a_probe_was_asked_from_is_stored():
 
     await interviewer.probe(question, "Section")
 
-    probe, _answer = stored_records(interviewer.host)[-2:]
+    probe, _answer = records(interviewer.host.events)[-2:]
     assert (probe.content, probe.suggested_probe) == ("Reworded: Why?", "Why?")
 
 
