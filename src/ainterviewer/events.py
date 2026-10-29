@@ -22,6 +22,7 @@ from ainterviewer.agents.config import AgentConfigs
 from ainterviewer.compat import SCHEMA_VERSION
 from ainterviewer.config import InterviewConfig
 from ainterviewer.embedding import EmbeddingChunk
+from ainterviewer.exceptions import UnavailableReason
 from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.interview_guides.history import HistoryRecord
 from ainterviewer.interview_guides.media import Image
@@ -217,18 +218,34 @@ class InterviewEnded(_Event):
 
 
 class ErrorCode(StrEnum):
-    # A language model could not be reached or gave an unusable reply.
+    # A language model is not there: starting, overloaded, down or timing out.
+    # `Error.reason` and `Error.retry_after` say whether it is worth waiting.
+    INFERENCE_UNAVAILABLE = "inference_unavailable"
+    # A language model refused the request, e.g. an unknown model or bad
+    # credentials: retrying gives the same.
     INFERENCE_ERROR = "inference_error"
+    # The host sent something this engine cannot read.
+    PROTOCOL = "protocol"
+    # A bug.
     INTERNAL = "internal"
 
 
 class Error(_Event):
     """The session failed and ends here. The interview can be resumed from
-    what was recorded."""
+    what was recorded.
+
+    With `INFERENCE_UNAVAILABLE`, `reason` and `retry_after` are what the
+    provider said (`ModelUnavailable`): why the model is not there, and how
+    many seconds until it is worth asking again -- None when it is not
+    coming. Both None is a failure nobody explained, such as a timeout.
+    Whether to wait, and for how long, is the host's to decide.
+    """
 
     type: Literal["error"] = "error"
     code: ErrorCode
     detail: str | None = None
+    reason: UnavailableReason | None = None
+    retry_after: int | None = None
 
 
 type OutboundEvent = Annotated[
