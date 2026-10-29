@@ -103,3 +103,8 @@ class ModelUnavailable(Exception):
     @property
     def worth_waiting(self) -> bool:
         return self.retry_after is not None
+
+
+class UnexpectedInput(Exception):
+    """The host answered an input request with something that does not answer
+    it: the wrong kind of input, or an answer to another message."""
