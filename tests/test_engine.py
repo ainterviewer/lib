@@ -11,7 +11,7 @@ import uuid
 import pytest
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.config import InterviewConfig
+from ainterviewer.agents.types import ProbingStrategy
 from ainterviewer.embedding import chunks_for_records
 from ainterviewer.events import (
     ChunkEmitted,
@@ -74,7 +74,6 @@ def interviewer(host: FakeHost, guide: InterviewGuide | None = None) -> AIntervi
     return AInterviewer(
         host=host,
         interview_guide=guide or make_guide(),
-        config=InterviewConfig.model_validate({}),
         agent_configs=AgentConfigs.model_validate({}),
         project_id=PROJECT_ID,
         interview_id=INTERVIEW_ID,
@@ -372,7 +371,6 @@ class TestFromInit:
             interview_id=INTERVIEW_ID,
             language="DA",
             guide=make_guide(),
-            config=InterviewConfig.model_validate({}),
             agent_configs=AgentConfigs.model_validate({}),
             prompt_overrides={"probing_agent/system.jinja": "overridden"},
             previous_time_spent=30,
@@ -387,6 +385,24 @@ class TestFromInit:
         assert env.get_template("probing_agent/system.jinja").render() == "overridden"
         # Everything not overridden still comes from the package.
         assert env.list_templates() != ["probing_agent/system.jinja"]
+
+    def test_probes_with_the_probing_agents_strategies(self):
+        init = Init(
+            project_id=PROJECT_ID,
+            interview_id=INTERVIEW_ID,
+            guide=make_guide(),
+            agent_configs=AgentConfigs.model_validate(
+                {"probing": {"strategies": ["standard", "dice_master_to_one_probe"]}}
+            ),
+        )
+
+        iv = AInterviewer.from_init(FakeHost(), init)
+
+        # What each strategy does is `test_dice_probes`'s.
+        assert iv.probing_strategies == {
+            ProbingStrategy.STANDARD,
+            ProbingStrategy.DICE_MASTER_TO_ONE_PROBE,
+        }
 
 
 class TestChunksMatchTheBackfill:

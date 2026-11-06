@@ -55,7 +55,7 @@ async def test_an_empty_dice_probe_does_not_stop_the_probing():
     """Their probes are never asked, only stored; the probe asked is the
     standard one."""
     interviewer, question = _setup()
-    interviewer.config.probing_strategy = set(ProbingStrategy)
+    interviewer.probing_strategies = set(ProbingStrategy)
     for generate in (
         "generate_master_to_one_probe",
         "generate_ensemble_to_master_probe",

@@ -14,7 +14,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.config import InterviewConfig
 from ainterviewer.events import InputRequested, MessageEmitted, UserMessage
 from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
 from ainterviewer.interview import AInterviewer
@@ -253,7 +252,6 @@ def _interviewer(classifier: GatedClassifier, respondent: Respondent):
     interviewer = AInterviewer(
         host=respondent.host,
         interview_guide=GUIDE.model_copy(deep=True),
-        config=InterviewConfig.model_validate({}),
         agent_configs=AgentConfigs.model_validate({}),
         project_id=uuid.uuid4(),
         interview_id=uuid.uuid4(),
