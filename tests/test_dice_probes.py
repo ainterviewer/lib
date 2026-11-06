@@ -19,7 +19,7 @@ DICE = {
 
 def _with_dice(strategies):
     interviewer, question = _setup()
-    interviewer.config.probing_strategy = {ProbingStrategy.STANDARD, *strategies}
+    interviewer.probing_strategies = {ProbingStrategy.STANDARD, *strategies}
     for strategy, generate in DICE.items():
         setattr(
             interviewer.probing_agent,

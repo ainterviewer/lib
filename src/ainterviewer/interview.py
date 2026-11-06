@@ -25,7 +25,6 @@ from ainterviewer.agents.probing_agent import SuggestedProbe
 from ainterviewer.agents.reformulation_agent import ReformulationReason
 from ainterviewer.agents.security_policy import TriggeredDecision
 from ainterviewer.agents.types import ProbingStrategy
-from ainterviewer.config import InterviewConfig
 from ainterviewer.embedding import (
     DEFAULT_POLICY,
     ChunkPolicy,
@@ -132,7 +131,6 @@ class AInterviewer:
         self,
         host: EngineHost,
         interview_guide: InterviewGuide,
-        config: InterviewConfig,
         agent_configs: AgentConfigs,
         project_id: UUID4,
         interview_id: UUID4,
@@ -154,7 +152,7 @@ class AInterviewer:
 
         self.host: EngineHost = host
 
-        self.config: InterviewConfig = config
+        self.probing_strategies: set[ProbingStrategy] = agent_configs.probing.strategies
 
         # NOTE:
         # Cuts every assistant message after its first question mark: a guard
@@ -261,7 +259,6 @@ class AInterviewer:
         return cls(
             host=host,
             interview_guide=init.guide,
-            config=init.config,
             agent_configs=init.agent_configs,
             project_id=init.project_id,
             interview_id=init.interview_id,
@@ -1717,7 +1714,7 @@ class AInterviewer:
                 self.probing_agent.generate_master_to_ensemble_to_one_probe,
             ),
         ):
-            if strategy not in self.config.probing_strategy:
+            if strategy not in self.probing_strategies:
                 continue
             start_time = time.time()
             try:
