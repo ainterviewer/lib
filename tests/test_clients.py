@@ -7,7 +7,7 @@ from ainterviewer.exceptions import StructuredOutputError
 from ainterviewer.interview_guides.questions import QuestionBase
 from ainterviewer.lpm import clients
 from ainterviewer.lpm.clients import openrouter_model_kwargs
-from ainterviewer.lpm.types import Message, MessageRole
+from ainterviewer.lpm.types import CustomToken, Message, MessageRole
 
 
 def test_gpt_oss_prefers_bedrock_eu():
@@ -148,19 +148,120 @@ def _routed_to(monkeypatch, model: str) -> str:
     return sent[0]
 
 
-@pytest.mark.parametrize("prefix", clients.HOSTED_PREFIXES)
+@pytest.mark.parametrize("prefix", clients.PROVIDERS)
 def test_every_hosted_prefix_has_its_own_client(monkeypatch, prefix):
     """What the warm-up calls hosted, `chat` never sends to vLLM."""
     assert not _routed_to(monkeypatch, f"{prefix}some-model").startswith("vllm:")
 
 
-def test_a_model_without_a_prefix_goes_to_vllm(monkeypatch):
-    assert _routed_to(monkeypatch, "gpt-oss-120b") == "vllm:gpt-oss-120b"
+@pytest.mark.parametrize(
+    ("model", "sent_as"),
+    [
+        ("openrouter:openai/gpt-oss-120b", "openrouter:openai/gpt-oss-120b"),
+        ("openai:gpt-5", "openai:gpt-5"),
+        ("gemini:gemini-3-flash", "gemini:gemini-3-flash"),
+        # An OpenAI-compatible endpoint of its own.
+        ("alex:glm-5.3-flash", "openai:glm-5.3-flash"),
+        ("gpt-oss-120b", "vllm:gpt-oss-120b"),
+        ("openai/gpt-oss-120b", "vllm:openai/gpt-oss-120b"),
+    ],
+)
+def test_each_model_is_sent_to_its_provider(monkeypatch, model, sent_as):
+    assert _routed_to(monkeypatch, model) == sent_as
 
 
-def test_a_hosted_prefix_without_a_branch_is_refused(monkeypatch):
-    """Not sent to vLLM, which the warm-up would not have started for it."""
-    monkeypatch.setattr(clients, "HOSTED_PREFIXES", (*clients.HOSTED_PREFIXES, "new:"))
+def test_alex_models_go_to_the_alexandra_endpoint(monkeypatch):
+    sent = _sent_kwargs(monkeypatch, "alex:glm-5.3-flash")
+    assert sent["api_base"] == "https://inference.alexandra.dk/v1"
+    assert sent["extra_body"] == {"chat_template_kwargs": {"clear_thinking": True}}
 
-    with pytest.raises(ValueError, match="no branch"):
-        _routed_to(monkeypatch, "new:some-model")
+
+def test_gemini_gets_no_system_messages(monkeypatch):
+    sent: dict = {}
+
+    async def acompletion(**kwargs):
+        sent.update(kwargs)
+        return _completion(content="Hi")
+
+    monkeypatch.setattr(clients, "acompletion", acompletion)
+    asyncio.run(
+        clients.chat(
+            [
+                Message(role=MessageRole.SYSTEM, content="Be brief"),
+                Message(role=MessageRole.USER, content="Hi"),
+            ],
+            model="gemini:gemini-3-flash",
+        )
+    )
+    assert [message["role"] for message in sent["messages"]] == [
+        MessageRole.USER,
+        MessageRole.USER,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model", "effort"),
+    [
+        ("openrouter:openai/gpt-oss-120b", "low"),
+        ("openai:gpt-5", "none"),
+        ("alex:glm-5.3-flash", "low"),
+    ],
+)
+def test_providers_set_a_default_reasoning_effort(monkeypatch, model, effort):
+    assert _sent_kwargs(monkeypatch, model)["reasoning_effort"] == effort
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "openrouter:openai/gpt-oss-120b",
+        "openai:gpt-5",
+        "alex:glm-5.3-flash",
+        "gpt-oss-120b",
+    ],
+)
+def test_a_callers_arguments_win_on_every_provider(monkeypatch, model):
+    sent = _sent_kwargs(monkeypatch, model, reasoning_effort="high")
+    assert sent["reasoning_effort"] == "high"
+
+
+@pytest.mark.parametrize("token", list(CustomToken))
+def test_a_custom_token_comes_back_as_it_is(monkeypatch, token):
+    """The interview loop compares replies against them."""
+
+    async def acompletion(**kwargs):
+        return _completion(content=f" {token}\n")
+
+    monkeypatch.setattr(clients, "acompletion", acompletion)
+    reply = asyncio.run(
+        clients.chat(
+            [Message(role=MessageRole.USER, content="Hi")], model="openai:gpt-5"
+        )
+    )
+    assert reply == token
+
+
+def test_a_stop_sequence_reaches_the_provider(monkeypatch):
+    """`chat` has no parameter of its own for it; any-llm's is passed on."""
+    assert _sent_kwargs(monkeypatch, "openai:gpt-5", stop=["\n"])["stop"] == ["\n"]
+
+
+def test_a_callers_extra_body_keeps_the_providers(monkeypatch):
+    """OpenRouter's provider routing is not lost to the caller's own
+    `extra_body`."""
+    sent = _sent_kwargs(
+        monkeypatch, "openrouter:openai/gpt-oss-120b", extra_body={"top_k": 3}
+    )
+    assert sent["extra_body"] == {
+        "provider": {"order": ["amazon-bedrock/eu-west-1"]},
+        "top_k": 3,
+    }
+
+
+def test_a_callers_extra_body_wins_key_by_key(monkeypatch):
+    sent = _sent_kwargs(
+        monkeypatch,
+        "alex:glm-5.3-flash",
+        extra_body={"chat_template_kwargs": {"clear_thinking": False}},
+    )
+    assert sent["extra_body"] == {"chat_template_kwargs": {"clear_thinking": False}}

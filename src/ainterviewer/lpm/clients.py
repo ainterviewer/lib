@@ -2,29 +2,24 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
-from functools import partial
-from types import CoroutineType
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any, cast, overload
 
 import requests
 from any_llm import acompletion
 from any_llm.types.completion import ChatCompletion
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from ainterviewer.exceptions import (
     ModelUnavailable,
     StructuredOutputError,
     UnavailableReason,
 )
-from ainterviewer.lpm.types import CustomToken, Message, Temperature
+from ainterviewer.lpm.types import Message, Temperature
 from ainterviewer.lpm.utils import map_system_to_user
 from ainterviewer.settings import api_keys, settings
-from ainterviewer.types import MessageRole
 from ainterviewer.utils import encode_image
-
-_DUMMY_MESSAGES: list[Message] = [{"role": MessageRole.USER, "content": "Hello"}]
-
 
 # Provider routing for OpenRouter models that need it, keyed by the model name
 # without the `openrouter:` prefix. Any other model is left to OpenRouter's own
@@ -41,17 +36,158 @@ def openrouter_model_kwargs(model: str) -> dict[str, Any]:
     return {"extra_body": {"provider": provider}} if provider else {}
 
 
-#: The prefixes `chat` sends to a hosted provider, one branch each. A model
-#: with none of them goes to the self-hosted vLLM server, behind our EC2
-#: proxy: `chat` routes there by `is_self_hosted`, and so does the backend's
-#: warm-up. Add a provider's prefix here with its branch; a prefix with no
-#: branch raises rather than reaching vLLM.
-HOSTED_PREFIXES = ("openrouter:", "openai:", "gemini:", "alex:")
+#: The extra request arguments of models on the Alexandra Institute's
+#: endpoint, keyed by the model name without the `alex:` prefix.
+ALEX_MODEL_KWARGS: dict[str, dict[str, Any]] = {
+    "glm-5.3-flash": {
+        "reasoning_effort": "low",
+        "extra_body": {"chat_template_kwargs": {"clear_thinking": True}},
+    },
+    "qwen3.8-flash-next": {
+        "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
+    },
+}
+
+
+def _vllm_kwargs(_name: str) -> dict[str, Any]:
+    """The self-hosted model's request arguments, as settings have them now."""
+    # TODO: re-enable once logit bias is validated against gpt-oss-120b in
+    # staging: get_extra_model_kwargs(model, response_format is not None)
+    kwargs: dict[str, Any] = {}
+    if settings.llm.vllm_max_tokens is not None:
+        kwargs["max_tokens"] = settings.llm.vllm_max_tokens
+    if settings.llm.vllm_reasoning_effort is not None:
+        kwargs["reasoning_effort"] = settings.llm.vllm_reasoning_effort
+    return kwargs
+
+
+def _without_system_role(messages: list[Message]) -> list[Message]:
+    """`messages` with system messages sent as the user's, for Gemini."""
+    return [
+        {"role": map_system_to_user(message["role"]), "content": message["content"]}
+        for message in messages
+    ]
+
+
+def _no_kwargs(_name: str) -> Mapping[str, Any]:
+    return {}
+
+
+def _unchanged(messages: list[Message]) -> list[Message]:
+    return messages
+
+
+@dataclass(frozen=True, kw_only=True)
+class Provider:
+    """How `chat` reaches the models behind one prefix.
+
+    `defaults` and `model_defaults` are defaults only: an argument the caller
+    passes wins, `extra_body` key by key. The model, key, base URL and client
+    arguments are the provider's, whatever the caller passes.
+    """
+
+    #: The any-llm provider the model is sent to, by its name there.
+    any_llm: str
+    #: The API key, read on every call.
+    api_key: Callable[[], SecretStr]
+    #: The API's base URL, when any-llm does not know it; a callable is read
+    #: on every call.
+    api_base: str | Callable[[], str] | None = None
+    #: Request arguments for every model of the provider.
+    defaults: Mapping[str, Any] = field(default_factory=dict)
+    #: Request arguments for one model, by its name without our prefix; over
+    #: `defaults`.
+    model_defaults: Callable[[str], Mapping[str, Any]] = _no_kwargs
+    #: The messages as the provider takes them.
+    prepare: Callable[[list[Message]], list[Message]] = _unchanged
+    #: Arguments for the SDK's client.
+    client_args: Mapping[str, Any] | None = None
+
+    def connection(self, name: str) -> dict[str, Any]:
+        """The arguments that send model `name` to this provider."""
+        connection: dict[str, Any] = {
+            "model": f"{self.any_llm}:{name}",
+            "api_key": self.api_key().get_secret_value(),
+        }
+        if self.api_base is not None:
+            connection["api_base"] = (
+                self.api_base() if callable(self.api_base) else self.api_base
+            )
+        if self.client_args is not None:
+            connection["client_args"] = dict(self.client_args)
+        return connection
+
+
+#: The hosted providers, by the prefix that sends a model to each. A model
+#: with none of these prefixes goes to `SELF_HOSTED`, and so `is_self_hosted`
+#: tells the backend's warm-up which models need the EC2 instance.
+PROVIDERS: dict[str, Provider] = {
+    "openrouter:": Provider(
+        any_llm="openrouter",
+        api_key=lambda: api_keys.openrouter_api_key,
+        defaults={"reasoning_effort": "low"},
+        model_defaults=openrouter_model_kwargs,
+    ),
+    "openai:": Provider(
+        any_llm="openai",
+        api_key=lambda: api_keys.openai_api_key,
+        defaults={"reasoning_effort": "none"},
+    ),
+    "gemini:": Provider(
+        any_llm="gemini",
+        api_key=lambda: api_keys.google_ai_api_key,
+        prepare=_without_system_role,
+    ),
+    "alex:": Provider(
+        any_llm="openai",
+        api_key=lambda: api_keys.alex_api_key,
+        api_base="https://inference.alexandra.dk/v1",
+        model_defaults=lambda name: ALEX_MODEL_KWARGS.get(name, {}),
+    ),
+}
+
+#: The vLLM server behind our EC2 proxy.
+SELF_HOSTED = Provider(
+    any_llm="vllm",
+    api_key=lambda: api_keys.vllm_api_key,
+    api_base=lambda: settings.llm.vllm_api_base,
+    model_defaults=_vllm_kwargs,
+    # No retries in the SDK. Our proxy answers a cold start with a 503 and
+    # `Retry-After`, which the SDK honours twice over -- a minute and a half
+    # of silence per call before anyone hears of it, and then the next call
+    # does the same. Raised at once as `ModelUnavailable`, the caller can tell
+    # the respondent and decide how long to wait.
+    client_args={"max_retries": 0},
+)
+
+
+def _provider(model: str) -> tuple[Provider, str]:
+    """The provider `chat` sends `model` to, and the model's name without our
+    prefix."""
+    for prefix, provider in PROVIDERS.items():
+        if model.startswith(prefix):
+            return provider, model.removeprefix(prefix)
+    return SELF_HOSTED, model
 
 
 def is_self_hosted(model: str) -> bool:
     """Whether `chat` sends `model` to the self-hosted vLLM server."""
-    return not model.startswith(HOSTED_PREFIXES)
+    return _provider(model)[0] is SELF_HOSTED
+
+
+def _merged(*layers: Mapping[str, Any]) -> dict[str, Any]:
+    """The layers' arguments, each over the ones before; `extra_body` is
+    merged key by key rather than replaced."""
+    merged: dict[str, Any] = {}
+    for layer in layers:
+        extra_body = {
+            **(merged.get("extra_body") or {}),
+            **(layer.get("extra_body") or {}),
+        }
+        merged |= layer
+        if extra_body:
+            merged["extra_body"] = extra_body
+    return merged
 
 
 #: Seconds to wait on a provider that said it cannot serve now (a 503 or a 429)
@@ -153,8 +289,6 @@ async def chat[T: BaseModel](
     model: str,
     response_format: type[T],
     temperature: Temperature = 0.7,
-    stop_tokens: list[str] | str | None = None,
-    include_stop_token: bool = False,
     sanitize: bool = True,
     top_logprobs: int | None = None,
     **model_kwargs,
@@ -166,8 +300,6 @@ async def chat(
     messages: list[Message],
     model: str,
     temperature: Temperature = 0.7,
-    stop_tokens: list[str] | str | None = None,
-    include_stop_token: bool = False,
     sanitize: bool = True,
     top_logprobs: int | None = None,
     response_format: None = None,
@@ -179,112 +311,28 @@ async def chat[T: BaseModel](
     messages: list[Message],
     model: str,
     temperature: Temperature = 0.7,
-    stop_tokens: list[str] | str | None = None,
-    include_stop_token: bool = False,
     sanitize: bool = True,
     top_logprobs: int | None = None,
     response_format: type[T] | None = None,
     **model_kwargs,
 ) -> str | T:
-    if stop_tokens and isinstance(stop_tokens, str):
-        stop_tokens = [stop_tokens]
-
-    chat: Callable[..., CoroutineType[Any, Any, ChatCompletion]] = partial(
-        _completion,
-        messages=messages,
-        temperature=temperature,
-        stop=stop_tokens,
-        top_logprobs=top_logprobs,
-        seed=settings.llm.seed,
-        stream=False,
-        response_format=response_format,
-        **model_kwargs,
+    provider, name = _provider(model)
+    request = _merged(
+        provider.defaults,
+        provider.model_defaults(name),
+        {
+            "temperature": temperature,
+            "top_logprobs": top_logprobs,
+            "seed": settings.llm.seed,
+            "stream": False,
+            "response_format": response_format,
+            **model_kwargs,
+        },
     )
-
-    if model.startswith("openrouter:"):
-        chat_completion = await chat(
-            model=model,
-            api_key=api_keys.openrouter_api_key.get_secret_value(),
-            reasoning_effort="low",
-            **openrouter_model_kwargs(model),
-        )
-    elif model.startswith("openai:"):
-        chat_completion = await chat(
-            model=model,
-            api_key=api_keys.openai_api_key.get_secret_value(),
-            reasoning_effort="none",
-        )
-    elif model.startswith("gemini:"):
-        # map system roles for gemini compatability
-        messages = [
-            {"role": map_system_to_user(message["role"]), "content": message["content"]}
-            for message in messages
-        ]
-        chat_completion = await chat(
-            messages=messages,
-            model=model,
-            api_key=api_keys.google_ai_api_key.get_secret_value(),
-        )
-    elif model.startswith("alex:"):
-        extra_model_kwargs = {}
-
-        match model.removeprefix("alex:"):
-            case "glm-5.3-flash":
-                extra_model_kwargs["reasoning_effort"] = "low"
-                extra_model_kwargs["extra_body"] = {
-                    "chat_template_kwargs": {"clear_thinking": True}
-                }
-            case "qwen3.8-flash-next":
-                extra_model_kwargs["extra_body"] = {
-                    "chat_template_kwargs": {"enable_thinking": False}
-                }
-
-        chat_completion = await chat(
-            messages=messages,
-            model=model.replace("alex:", "openai:"),
-            api_key=api_keys.alex_api_key.get_secret_value(),
-            api_base="https://inference.alexandra.dk/v1",
-            **extra_model_kwargs,
-        )
-    elif is_self_hosted(model):
-        server_endpoint = settings.llm.vllm_api_base
-
-        # TODO: re-enable once logit bias is validated against gpt-oss-120b in staging
-        extra_model_kwargs = {}  # get_extra_model_kwargs(model, response_format is not None)
-
-        # Only as a default: an argument given here would replace one the
-        # caller chose, as keywords passed at the call win over the partial's.
-        if (
-            settings.llm.vllm_max_tokens is not None
-            and "max_tokens" not in model_kwargs
-        ):
-            extra_model_kwargs["max_tokens"] = settings.llm.vllm_max_tokens
-        if (
-            settings.llm.vllm_reasoning_effort is not None
-            and "reasoning_effort" not in model_kwargs
-        ):
-            extra_model_kwargs["reasoning_effort"] = settings.llm.vllm_reasoning_effort
-
-        chat_completion = await chat(
-            model="vllm:" + model,
-            api_base=server_endpoint,
-            api_key=api_keys.vllm_api_key.get_secret_value(),
-            # No retries in the SDK. Our proxy answers a cold start with a 503
-            # and `Retry-After`, which the SDK honours twice over -- a minute
-            # and a half of silence per call before anyone hears of it, and
-            # then the next call does the same. Raised at once as
-            # `ModelUnavailable`, the caller can tell the respondent and
-            # decide how long to wait.
-            client_args={"max_retries": 0},
-            **extra_model_kwargs,
-        )
-    else:
-        # A prefix in HOSTED_PREFIXES with no branch above. Sending it to vLLM
-        # would be wrong, and the backend's warm-up would not have started it.
-        raise ValueError(
-            f"No client for {model!r}: its prefix is in HOSTED_PREFIXES but "
-            "`chat` has no branch for it"
-        )
+    chat_completion = await _completion(
+        messages=provider.prepare(messages),
+        **(request | provider.connection(name)),
+    )
 
     if response_format:
         reply = chat_completion.choices[0].message
@@ -306,19 +354,12 @@ async def chat[T: BaseModel](
 
     message = chat_completion.choices[0].message.content.strip()
 
-    message = message.encode().decode()
-
-    if message in CustomToken:
-        return message
-
     if sanitize:
         message = re.sub("^Q:|^Question:", "", message)
         message = re.sub("^A:|^Answer:", "", message)
         message = message.strip().strip('"').strip()
 
-    return message.strip() + (
-        stop_tokens[0] if stop_tokens and include_stop_token else ""
-    )
+    return message.strip()
 
 
 # FIXME: This needs a new rewrite
@@ -348,26 +389,3 @@ def visual_chat(
     response.raise_for_status()
 
     return response.json()["message"]["content"]
-
-
-async def main(
-    model: str,
-):
-    response = await chat(
-        messages=_DUMMY_MESSAGES,
-        model=model,
-        temperature=0.7,
-    )
-
-    print(response)
-
-
-if __name__ == "__main__":
-    import asyncio
-
-    # model = "openrouter:openai/gpt-oss-120b"
-    # model = "openrouter:openai/gpt-oss-120b"
-    # model = "openai:gpt-5.2"
-    model = "openai/gpt-oss-120b"
-
-    asyncio.run(main(model=model))
