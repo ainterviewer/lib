@@ -54,6 +54,14 @@ class StructuredOutputError(Exception):
     or the provider handed back nothing that parsed."""
 
 
+class EmptyReplyError(Exception):
+    """The model was asked for text and returned none: it refused, ran out of
+    tokens before it reached an answer, or the provider handed back nothing.
+
+    Raised rather than returned as "", which reads as a reply: an empty probe
+    is asked, an empty reformulation replaces the question."""
+
+
 class UnavailableReason(StrEnum):
     """Why a model could not take a request."""
 

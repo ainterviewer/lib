@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ainterviewer.exceptions import StructuredOutputError
+from ainterviewer.exceptions import EmptyReplyError, StructuredOutputError
 from ainterviewer.interview_guides.questions import QuestionBase
 from ainterviewer.lpm import clients
 from ainterviewer.lpm.clients import openrouter_model_kwargs
@@ -20,10 +20,26 @@ def test_other_models_use_openrouter_routing():
     assert openrouter_model_kwargs("openrouter:z-ai/glm-5.3-flash") == {}
 
 
-def _completion(**message):
+def _completion(finish_reason="stop", **message):
     """A minimal completion with one choice carrying `message`."""
     return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(**message))]
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(**message), finish_reason=finish_reason
+            )
+        ]
+    )
+
+
+def _text_chat(monkeypatch, finish_reason="stop", **message):
+    async def acompletion(**kwargs):
+        return _completion(finish_reason, **message)
+
+    monkeypatch.setattr(clients, "acompletion", acompletion)
+    return asyncio.run(
+        clients.chat(
+            [Message(role=MessageRole.USER, content="Hi")], model="openai:test"
+        )
     )
 
 
@@ -228,17 +244,30 @@ def test_a_callers_arguments_win_on_every_provider(monkeypatch, model):
 @pytest.mark.parametrize("token", list(CustomToken))
 def test_a_custom_token_comes_back_as_it_is(monkeypatch, token):
     """The interview loop compares replies against them."""
+    assert _text_chat(monkeypatch, content=f" {token}\n") == token
 
-    async def acompletion(**kwargs):
-        return _completion(content=f" {token}\n")
 
-    monkeypatch.setattr(clients, "acompletion", acompletion)
-    reply = asyncio.run(
-        clients.chat(
-            [Message(role=MessageRole.USER, content="Hi")], model="openai:gpt-5"
-        )
-    )
-    assert reply == token
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "",
+        " \n",
+        # Nothing left once sanitized.
+        '""',
+        "Q:",
+    ],
+)
+def test_an_empty_reply_is_raised(monkeypatch, content):
+    """Returned as "", it would be asked as a probe or stand in for the
+    question it was to reformulate."""
+    with pytest.raises(EmptyReplyError, match="finish reason 'length'"):
+        _text_chat(monkeypatch, finish_reason="length", content=content)
+
+
+def test_an_empty_reply_says_what_the_model_refused(monkeypatch):
+    with pytest.raises(EmptyReplyError, match="I can't help"):
+        _text_chat(monkeypatch, content=None, refusal="I can't help with that.")
 
 
 def test_a_stop_sequence_reaches_the_provider(monkeypatch):

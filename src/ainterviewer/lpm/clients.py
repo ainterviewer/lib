@@ -12,6 +12,7 @@ from any_llm.types.completion import ChatCompletion
 from pydantic import BaseModel, SecretStr
 
 from ainterviewer.exceptions import (
+    EmptyReplyError,
     ModelUnavailable,
     StructuredOutputError,
     UnavailableReason,
@@ -348,18 +349,22 @@ async def chat[T: BaseModel](
     # - Use the returned log probs
     # classification_tokens = get_classification_response_tokens(model)
 
-    if chat_completion.choices[0].message.content is None:
-        # FIXME: This should probably raise an exception
-        return ""
-
-    message = chat_completion.choices[0].message.content.strip()
+    choice = chat_completion.choices[0]
+    message = (choice.message.content or "").strip()
 
     if sanitize:
         message = re.sub("^Q:|^Question:", "", message)
         message = re.sub("^A:|^Answer:", "", message)
         message = message.strip().strip('"').strip()
 
-    return message.strip()
+    if not message:
+        # The finish reason tells a token ceiling ("length") from a filter.
+        reason = getattr(choice.message, "refusal", None) or (
+            f"finish reason {getattr(choice, 'finish_reason', None)!r}"
+        )
+        raise EmptyReplyError(f"{model} returned no text: {reason}")
+
+    return message
 
 
 # FIXME: This needs a new rewrite

@@ -33,6 +33,7 @@ from ainterviewer.embedding import (
     qa_pair_chunk,
 )
 from ainterviewer.exceptions import (
+    EmptyReplyError,
     EndInterviewCondition,
     ModelUnavailable,
     SkipProbesCondition,
@@ -1594,9 +1595,9 @@ class AInterviewer:
                 transcript=transcript,
             )
 
-            # None: no suggestion is left to ask under reword or strict. A
-            # plain break, not a condition, so the security check on the last
-            # answer is still resolved by the caller.
+            # None: no suggestion is left to ask under reword or strict, or
+            # the model wrote no probe. A plain break, not a condition, so the
+            # security check on the last answer is still resolved by the caller.
             if probe is None:
                 break
 
@@ -1627,7 +1628,8 @@ class AInterviewer:
         transcript: str,
     ) -> str | SuggestedProbe | None:
         """The next probe: picked from the open suggestions under reword or
-        strict, None there once none is left to ask."""
+        strict, None there once none is left to ask -- and None whenever the
+        model wrote no probe, which ends the probing of this question."""
         open_probes = await self.unanswered_suggestions(question, transcript)
         previous_probes = [
             probe.question.message
@@ -1651,49 +1653,66 @@ class AInterviewer:
         if open_probes:
             suggested_probes = "\n".join("- " + probe for probe in open_probes)
 
-        if ProbingStrategy.DICE_MASTER_TO_ONE_PROBE in self.config.probing_strategy:
-            await self.probing_agent.generate_master_to_one_probe(
-                section_description=section_description,
-                question_description=question.description,  # ty:ignore[invalid-argument-type]
-                main_question=question.main_question,
-                transcript=transcript,
-                suggested_probes=suggested_probes,
-            )
-        if (
-            ProbingStrategy.DICE_ENSEMBLE_TO_MASTER_PROBE
-            in self.config.probing_strategy
+        # The DICE strategies' probes are only logged, never asked: one that
+        # came back empty is no reason to stop probing.
+        for strategy, generate in (
+            (
+                ProbingStrategy.DICE_MASTER_TO_ONE_PROBE,
+                self.probing_agent.generate_master_to_one_probe,
+            ),
+            (
+                ProbingStrategy.DICE_ENSEMBLE_TO_MASTER_PROBE,
+                self.probing_agent.generate_ensemble_to_master_probe,
+            ),
+            (
+                ProbingStrategy.DICE_MASTER_TO_ENSEMBLE_TO_ONE_PROBE,
+                self.probing_agent.generate_master_to_ensemble_to_one_probe,
+            ),
         ):
-            await self.probing_agent.generate_ensemble_to_master_probe(
+            if strategy not in self.config.probing_strategy:
+                continue
+            try:
+                await generate(
+                    section_description=section_description,
+                    question_description=question.description,  # ty:ignore[invalid-argument-type]
+                    main_question=question.main_question,
+                    transcript=transcript,
+                    suggested_probes=suggested_probes,
+                )
+            except EmptyReplyError:
+                logger.warning(
+                    "The %s probe came back empty in interview %s",
+                    strategy,
+                    self.interview_id,
+                    exc_info=True,
+                )
+
+        start_time = time.time()
+        try:
+            return await self.probing_agent.generate_probe(
                 section_description=section_description,
                 question_description=question.description,  # ty:ignore[invalid-argument-type]
                 main_question=question.main_question,
                 transcript=transcript,
                 suggested_probes=suggested_probes,
+                probe_number=self.interview_history.current_probe_index + 1,
+                max_probes=question.max_probes_n,
+                previous_probes=previous_probes,
             )
-        if (
-            ProbingStrategy.DICE_MASTER_TO_ENSEMBLE_TO_ONE_PROBE
-            in self.config.probing_strategy
-        ):
-            await self.probing_agent.generate_master_to_ensemble_to_one_probe(
-                section_description=section_description,
-                question_description=question.description,  # ty:ignore[invalid-argument-type]
-                main_question=question.main_question,
-                transcript=transcript,
-                suggested_probes=suggested_probes,
+        except EmptyReplyError as error:
+            # Asked, an empty probe leaves the respondent to answer nothing.
+            # The question has had the probes it is going to get.
+            logger.exception("No probe was written in interview %s", self.interview_id)
+            self.db.insert_task(
+                message_id=self.interview_history.current_message_id + 1,
+                interview_id=self.interview_id,
+                project_id=self.project_id,
+                task="generate_probe",
+                response=json.dumps({"error": f"{type(error).__name__}: {error}"}),
+                time_spend=int(time.time() - start_time),
+                model=self.probing_agent.model,
             )
-
-        probe = await self.probing_agent.generate_probe(
-            section_description=section_description,
-            question_description=question.description,  # ty:ignore[invalid-argument-type]
-            main_question=question.main_question,
-            transcript=transcript,
-            suggested_probes=suggested_probes,
-            probe_number=self.interview_history.current_probe_index + 1,
-            max_probes=question.max_probes_n,
-            previous_probes=previous_probes,
-        )
-
-        return probe
+            return None
 
     async def generate_suggested_probe(
         self,
@@ -1957,12 +1976,22 @@ class AInterviewer:
         if question.probes:
             probing_context["probes"] = question.probes
 
-        message = await self.reformulation_agent.reformulate_question(
-            interview_transcript=transcript,
-            probing_context=json.dumps(probing_context),
-            question=question.main_question,
-            reason=reason,
-        )
+        try:
+            message = await self.reformulation_agent.reformulate_question(
+                interview_transcript=transcript,
+                probing_context=json.dumps(probing_context),
+                question=question.main_question,
+                reason=reason,
+            )
+            response = message
+        except EmptyReplyError as error:
+            # The reformulation replaces the question; an empty one would
+            # leave the respondent nothing to answer. Asked as written instead.
+            logger.exception(
+                "No reformulation was written in interview %s", self.interview_id
+            )
+            message = question.main_question
+            response = json.dumps({"error": f"{type(error).__name__}: {error}"})
 
         time_spend = time.time() - start_time
 
@@ -1973,7 +2002,7 @@ class AInterviewer:
             task="reformulate_question",
             reason=reason,
             content=question.main_question,
-            response=message,
+            response=response,
             time_spend=int(time_spend),
             model=self.probing_agent.model,
         )
