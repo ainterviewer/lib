@@ -70,13 +70,6 @@ class Interviewer(StrEnum):
     AI = "ai"
 
 
-class ClassificationResponse(StrEnum):
-    ZERO = "0"
-    ONE = "1"
-    FALSE = "False"
-    TRUE = "True"
-
-
 class DatabaseType(StrEnum):
     SQLITE = "sqlite"
     POSTGRESQL = "postgresql"

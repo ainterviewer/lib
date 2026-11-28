@@ -345,10 +345,6 @@ async def chat[T: BaseModel](
             )
         return parsed
 
-    # TODO:
-    # - Use the returned log probs
-    # classification_tokens = get_classification_response_tokens(model)
-
     choice = chat_completion.choices[0]
     message = (choice.message.content or "").strip()
 

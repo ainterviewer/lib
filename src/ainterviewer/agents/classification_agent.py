@@ -44,6 +44,15 @@ def generate_scoring_model(
 
 
 class ClassificationAgent(BaseAgent[ClassificationAgentPrompts]):
+    """Judgements on the interview: whether a question is answered, which
+    suggested probes are.
+
+    TODO(#25): a judgement comes with no measure of how sure the model is of
+    it. Not the log prob of its answer token: that follows the model's
+    reasoning and comes out near-certain either way. See the issue for what
+    was measured and the options.
+    """
+
     def __init__(
         self,
         *args,
