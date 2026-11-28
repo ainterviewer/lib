@@ -317,10 +317,10 @@ async def chat[T: BaseModel](
     response_format: type[T] | None = None,
     **model_kwargs,
 ) -> str | T:
-    provider, name = _provider(model)
+    provider, model_name = _provider(model)
     request = _merged(
         provider.defaults,
-        provider.model_defaults(name),
+        provider.model_defaults(model_name),
         {
             "temperature": temperature,
             "top_logprobs": top_logprobs,
@@ -332,7 +332,7 @@ async def chat[T: BaseModel](
     )
     chat_completion = await _completion(
         messages=provider.prepare(messages),
-        **(request | provider.connection(name)),
+        **(request | provider.connection(model_name)),
     )
 
     if response_format:
