@@ -1653,8 +1653,10 @@ class AInterviewer:
         if open_probes:
             suggested_probes = "\n".join("- " + probe for probe in open_probes)
 
-        # The DICE strategies' probes are only logged, never asked: one that
-        # came back empty is no reason to stop probing.
+        # The DICE strategies' probes are never asked: each is stored as a
+        # `dice_probe` task under the message id of the probe that is, so the
+        # two can be evaluated side by side later. One that came back empty is
+        # stored with its error, and no reason to stop probing.
         for strategy, generate in (
             (
                 ProbingStrategy.DICE_MASTER_TO_ONE_PROBE,
@@ -1671,21 +1673,33 @@ class AInterviewer:
         ):
             if strategy not in self.config.probing_strategy:
                 continue
+            start_time = time.time()
             try:
-                await generate(
+                response = await generate(
                     section_description=section_description,
                     question_description=question.description,  # ty:ignore[invalid-argument-type]
                     main_question=question.main_question,
                     transcript=transcript,
                     suggested_probes=suggested_probes,
                 )
-            except EmptyReplyError:
+            except EmptyReplyError as error:
                 logger.warning(
                     "The %s probe came back empty in interview %s",
                     strategy,
                     self.interview_id,
                     exc_info=True,
                 )
+                response = json.dumps({"error": f"{type(error).__name__}: {error}"})
+            self.db.insert_task(
+                message_id=self.interview_history.current_message_id + 1,
+                interview_id=self.interview_id,
+                project_id=self.project_id,
+                task="dice_probe",
+                reason=strategy,
+                response=response,
+                time_spend=int(time.time() - start_time),
+                model=self.probing_agent.model,
+            )
 
         start_time = time.time()
         try:

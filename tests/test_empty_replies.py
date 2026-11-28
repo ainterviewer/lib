@@ -51,7 +51,8 @@ async def test_a_missing_model_is_raised_rather_than_ending_the_probing():
 
 @pytest.mark.anyio
 async def test_an_empty_dice_probe_does_not_stop_the_probing():
-    """Their probes are only logged; the probe asked is the standard one."""
+    """Their probes are never asked, only stored; the probe asked is the
+    standard one."""
     interviewer, question = _setup()
     interviewer.config.probing_strategy = set(ProbingStrategy)
     for generate in (
@@ -62,7 +63,10 @@ async def test_an_empty_dice_probe_does_not_stop_the_probing():
         setattr(interviewer.probing_agent, generate, AsyncMock(side_effect=EMPTY))
 
     assert await _generate(interviewer, question) == "Own probe?"
-    interviewer.probing_agent.generate_master_to_ensemble_to_one_probe.assert_awaited()
+    tasks = _tasks(interviewer, "dice_probe")
+    assert len(tasks) == 3
+    for task in tasks:
+        assert json.loads(task["response"]) == {"error": f"EmptyReplyError: {EMPTY}"}
 
 
 async def _reformulate(interviewer, question):
