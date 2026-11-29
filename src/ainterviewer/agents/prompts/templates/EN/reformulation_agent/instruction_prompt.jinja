@@ -1,32 +1,37 @@
-# Task
-Your job is to reformulate the question based on the following reason: {{ reason }}.
-
-# Context
-## Current step:
-```json
-{{ probing_context }}
-```
-
-## Interview Transcript:
-"""
-{{ interview_transcript }}
-"""
-
-## Question:
+Below is a qualitative interview so far, as a transcript of the interviewer's questions (Q) and the respondent's answers (A). The next question in the interview guide is:
 """
 {{ question }}
 """
-
-# Guidelines
-Keep the following guidelines in mind when reformulating the question:
-- Use warm and conversational language in order to increase the engagement, comfort and enjoyment of the experience
-- Avoid asking leading questions
-- Ask open-ended questions that encourage elaboration
-- Ask only a single one-part question at a time
-{%- for guideline in additional_guidelines %}
-  - {{ guideline -}}
-{% endfor %}
-{% if translation %}
-The interview is conducted in {{ translation }}. Write your reformulated question directly in {{ translation }}, phrased the way a native {{ translation }}-speaking interviewer would naturally say it. Do not translate word for word from English: avoid carrying over English sentence structure, idioms or set phrases, and keep the tone of the interview so far.
+{% if question_description %}
+What the guide says about it:
+"""
+{{ question_description }}
+"""
+{% endif %}{% if section_description %}
+It belongs to the section of the interview about: {{ section_description }}{% if new_section %} (the section starts with this question){% endif %}
 {% endif %}
-Respond with the reformulated version of the question and nothing else.
+Transcript:
+"""
+{{ transcript }}
+"""
+
+{% if reason == "already_answered" -%}
+The respondent has already answered this question, at least in part, earlier in the interview. Put it to them so that it builds on what they said, rather than asking it as if it were new.
+
+- Refer in a few words to what they said that answers it, in their own terms: not a list of their points, and not your reading of them.
+- Then ask for what the question still needs: the part of it they have not covered yet, or, if they have covered all of it, more about what they said in answer to it.
+- Keep to what the guide's question asks about: do not swap it for a related question, add a part to it, or turn it into a yes/no check of what they said.
+{%- elif reason == "segue" -%}
+Put the guide's question to the respondent so that it follows naturally from the conversation.
+
+- Where it helps the flow, open with a short bridge that picks up the topic of what the respondent just said, such as "Since you mentioned your summer house, …". A bridge only names what they said: it never says how it sounds or seems, and adds nothing they did not say. If no bridge comes naturally, for instance after a change of topic, ask the question as it is.
+- Keep the question as the researchers wrote it, and the words that carry its meaning, which they chose. Change its wording only where that makes it read better in the conversation, or to correct its grammar or punctuation.
+- If the question has a gap to fill, such as "[…]" or "[a child / more children]", fill it from what the respondent has said, as they put it. If the guide gives versions of the question for different answers, ask the one that fits.
+- Leave out codes and notes addressed to the interviewer, such as "{Ask all}" or a question number. Keep everything meant for the respondent: an introduction, a definition, an instruction on how to answer.
+{%- endif %}
+- Ask for what the guide's question asks for, no more and no less. Keep its kind: a yes/no question stays one, an open question stays open, and every answer option it lists is kept, in order. Do not add a second part, an example or a "why", nor follow-up questions the guide lists for later.
+- Never comment on the respondent's answers: no "that sounds lovely", "it's interesting that…" or "thanks for sharing". Do not presume anything they have not said, and do not suggest an answer.
+{% if translation %}
+The interview is conducted in {{ translation }}. Write the question directly in {{ translation }}, phrased the way a native {{ translation }}-speaking interviewer would naturally say it. Do not translate word for word from English: avoid carrying over English sentence structure, idioms or set phrases, and keep the tone of the interview so far.
+{% endif %}
+Reply with the question to ask and nothing else.

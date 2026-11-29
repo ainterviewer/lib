@@ -6,7 +6,9 @@ from ainterviewer.lpm.types import Message
 from ainterviewer.types import LanguageCode, MessageRole
 from ainterviewer.utils import strip_leading_filler
 
-ReformulationReason = Literal["already_answered", "segue", "skipped"]
+#: Why a guide's main question is put differently: to follow on from the
+#: conversation, or because the respondent has already answered it.
+ReformulationReason = Literal["already_answered", "segue"]
 
 
 class ReformulationAgent(BaseAgent[ReformulationAgentPrompts]):
@@ -16,35 +18,34 @@ class ReformulationAgent(BaseAgent[ReformulationAgentPrompts]):
         *args,
         **kwargs,
     ):
-        """An agent that probes an interviewee based on an interview an interview guide and the answers."""
+        """An agent that adapts how a guide's main question is put to the
+        conversation so far, without changing what it asks."""
         super().__init__(*args, language=language, **kwargs)  # ty:ignore[parameter-already-assigned]
 
         self.messages = [
             {"role": MessageRole.SYSTEM, "content": self.prompts.system_prompt},
         ]
-        self.reformulation_reasons: dict[ReformulationReason, str] = {
-            "already_answered": "That question has already been answered. Please respond with a reformulated version of the question and nothing else, while taking the previous answer into account",
-            "segue": "Question should be reforumlated if it improves the conversational flow. Draw on previous answers in a natural and general way if they are relevant",
-            "skipped": "The user tried to skip that question. Please respond with a reformulated version of the question and nothing else",
-        }
 
     async def reformulate_question(
         self,
-        interview_transcript: str,
-        probing_context: str,
+        transcript: str,
+        section_description: str,
+        question_description: str,
         question: str,
         reason: ReformulationReason,
-        additional_guidelines: list[str] | None = None,
+        new_section: bool = False,
     ) -> str:
-        if additional_guidelines is None:
-            additional_guidelines = []
-
+        """`question` put to the respondent after `transcript`: bridged from
+        the conversation (`segue`), or built on what they already said about
+        it (`already_answered`). `new_section` says the question opens its
+        section."""
         reformulation_prompt = self.prompts.generate_reformulation_prompt(
-            interview_transcript=interview_transcript,
-            probing_context=probing_context,
+            transcript=transcript,
+            section_description=section_description,
+            question_description=question_description,
             question=question,
-            reason=self.reformulation_reasons[reason],
-            additional_guidelines=additional_guidelines,
+            reason=reason,
+            new_section=new_section,
         )
 
         messages: list[Message] = self.messages + [

@@ -476,18 +476,20 @@ class ReformulationAgentPrompts(BasePrompts):
 
     def generate_reformulation_prompt(
         self,
-        interview_transcript: str,
-        probing_context: str,
+        transcript: str,
+        section_description: str,
+        question_description: str,
         question: str,
         reason: str,
-        additional_guidelines: list[str] | None = None,
+        new_section: bool = False,
     ) -> str:
         return self.get_template("reformulation_agent/instruction_prompt.jinja").render(
-            interview_transcript=interview_transcript,
-            probing_context=probing_context,
+            transcript=transcript,
+            section_description=section_description,
+            question_description=question_description,
             question=question,
             reason=reason,
-            additional_guidelines=additional_guidelines,
+            new_section=new_section,
             translation=self.translation,
         )
 

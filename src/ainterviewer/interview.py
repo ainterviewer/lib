@@ -2012,24 +2012,23 @@ class AInterviewer:
         start_time = time.time()
 
         transcript = self.interview_history.get_transcript(with_excludes=True)
-
-        probing_context: dict[str, str | list[str]] = {
-            "section_description": section_description,
-        }
-
-        if question.description:
-            probing_context["question_description"] = question.description
-
-        probing_context["main_question"] = question.main_question
-        if question.probes:
-            probing_context["probes"] = question.probes
+        # Asked before the question joins the history, so its section has
+        # shown nothing yet when this is the first question there.
+        new_section = all(
+            asked.main_question.question.skipped_by_condition
+            for asked in self.interview_history.current_section.questions
+        )
 
         try:
+            # The question's suggested probes are left out: shown them, the
+            # agent tends to fold one into the question as a second part.
             message = await self.reformulation_agent.reformulate_question(
-                interview_transcript=transcript,
-                probing_context=json.dumps(probing_context),
+                transcript=transcript,
+                section_description=section_description,
+                question_description=question.description or "",
                 question=question.main_question,
                 reason=reason,
+                new_section=new_section,
             )
             response = message
         except EmptyReplyError as error:
@@ -2052,7 +2051,7 @@ class AInterviewer:
             content=question.main_question,
             response=response,
             time_spend=int(time_spend),
-            model=self.probing_agent.model,
+            model=self.reformulation_agent.model,
         )
 
         return message
