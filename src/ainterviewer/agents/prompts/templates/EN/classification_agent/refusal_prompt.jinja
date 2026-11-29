@@ -1,5 +1,6 @@
-Below is the latest exchange in a qualitative interview: the interviewer's question (Q) and the respondent's answer (A). It is a follow-up to the main question:
-"{{ main_question }}"
+Below is the latest exchange in a qualitative interview, in <exchange>: the interviewer's question (Q) and the respondent's answer (A). It is a follow-up to the main question in <main_question>.
+
+{{ main_question | tag("main_question") }}
 
 Decide whether the respondent, in this answer, declines to answer or wants to move on, so that the interviewer should stop asking follow-up questions about the main question. The interview may be in any language.
 
@@ -16,7 +17,6 @@ It is not a refusal when the respondent:
 - asks what the question means, or asks for it to be put differently;
 - gives any other answer, however short, vague or beside the point.
 
-Exchange:
-{{ turn }}
+{{ turn | tag("exchange") }}
 
 Reply with JSON only, in the form {"refused": true or false}.

@@ -1,5 +1,6 @@
-Below is a qualitative interview so far, as a transcript of the interviewer's questions (Q) and the respondent's answers (A). The interviewer is about to ask this as the next main question:
-"{{ question }}"
+Below is a qualitative interview so far, in <transcript>: the interviewer's questions (Q) and the respondent's answers (A). The interviewer is about to ask the question in <question> as the next main question.
+
+{{ question | tag("question") }}
 
 Decide whether the respondent has already answered it, anywhere in the interview so far. If they have, it will be reworded to build on what they said, rather than asked as if it were new.
 
@@ -8,7 +9,6 @@ Decide whether the respondent has already answered it, anywhere in the interview
 - If the question asks about several things, count it as answered when the respondent's answers settle its main point.
 - A question the respondent only touched on in passing, or answered only in part, so that asking it would still bring clearly new information, is not answered.
 
-Transcript:
-{{ transcript }}
+{{ transcript | tag("transcript") }}
 
 Reply with JSON only, in the form {"answered": true or false}.

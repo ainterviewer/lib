@@ -76,7 +76,11 @@ async def test_an_answered_question_is_judged_on_the_interview_so_far():
             {"main_question": "First?", "turn": "Q: Why?\nA: Pass"},
             RefusalModel(refused=True),
             True,
-            ['"First?"', "Q: Why?\nA: Pass", '{"refused": true or false}'],
+            [
+                "<main_question>\nFirst?\n</main_question>",
+                "<exchange>\nQ: Why?\nA: Pass\n</exchange>",
+                '{"refused": true or false}',
+            ],
         ),
         (
             "is_question_exhausted",
@@ -89,10 +93,10 @@ async def test_an_answered_question_is_judged_on_the_interview_so_far():
             ExhaustedModel(exhausted=False),
             False,
             [
-                "Section of the interview: About work",
-                '"""\nStop once the reason is clear.\n"""',
-                '"First?"',
-                "Q: First?\nA: Yes",
+                "<section_description>\nAbout work\n</section_description>",
+                "<question_description>\nStop once the reason is clear.\n</question_description>",
+                "<main_question>\nFirst?\n</main_question>",
+                "<transcript>\nQ: First?\nA: Yes\n</transcript>",
                 '{"exhausted": true or false}',
             ],
         ),
@@ -101,7 +105,11 @@ async def test_an_answered_question_is_judged_on_the_interview_so_far():
             {"question": "Second?", "transcript": "Q: First?\nA: Yes"},
             AnsweredQuestionModel(answered=True),
             True,
-            ['"Second?"', "Q: First?\nA: Yes", '{"answered": true or false}'],
+            [
+                "<question>\nSecond?\n</question>",
+                "<transcript>\nQ: First?\nA: Yes\n</transcript>",
+                '{"answered": true or false}',
+            ],
         ),
     ],
 )
@@ -135,8 +143,8 @@ def test_the_guide_sections_of_the_exhaustion_prompt_are_left_out_when_empty():
         transcript="Q: First?\nA: Yes",
     )
 
-    assert "Section of the interview" not in prompt
-    assert "What the interview guide says" not in prompt
+    assert "<section_description>" not in prompt
+    assert "<question_description>" not in prompt
 
 
 # ── Side by side ────────────────────────────────────────────────────────────

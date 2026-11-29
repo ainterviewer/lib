@@ -124,9 +124,12 @@ def _prompt(
 def test_a_segue_bridges_and_keeps_the_question():
     prompt = _prompt("segue")
 
-    assert '"""\nWhy did you [...]?\n"""' in prompt
-    assert '"""\nAsk about the reason.\n"""' in prompt
-    assert '"""\nQ: Earlier?\nA: Yes\n"""' in prompt
+    assert "<question>\nWhy did you [...]?\n</question>" in prompt
+    assert (
+        "<question_description>\nAsk about the reason.\n</question_description>"
+        in prompt
+    )
+    assert "<transcript>\nQ: Earlier?\nA: Yes\n</transcript>" in prompt
     assert "open with a short bridge" in prompt
     assert "ask the question as it is" in prompt
     assert "Keep the question as the researchers wrote it" in prompt
@@ -147,11 +150,11 @@ def test_an_answered_question_builds_on_what_was_said():
 
 def test_empty_descriptions_are_left_out_and_a_new_section_is_said():
     prompt = _prompt("segue", section_description="", question_description="")
-    assert "What the guide says about it" not in prompt
-    assert "section of the interview" not in prompt
+    assert "<question_description>" not in prompt
+    assert "<section_description>" not in prompt
 
     prompt = _prompt("segue", new_section=True)
-    assert "About work (the section starts with this question)" in prompt
+    assert "it belongs to, which starts with this question:" in prompt
 
 
 def test_a_translated_interview_asks_in_its_language():

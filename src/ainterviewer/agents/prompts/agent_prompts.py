@@ -7,7 +7,8 @@ They are not supposed to be imported directly,
 
 import json
 from abc import ABC, abstractmethod
-from typing import ClassVar, Literal
+from collections.abc import Iterable, Mapping
+from typing import Any, ClassVar, Literal
 
 from jinja2 import BaseLoader, Environment, PackageLoader, StrictUndefined, Template
 from pydantic import BaseModel
@@ -25,6 +26,36 @@ from ainterviewer.synthesize.interviewees import (
 )
 from ainterviewer.types import LanguageCode
 from ainterviewer.utils import get_language_dict
+
+
+def tag(content: object, name: str) -> str:
+    """`content` between `<name>` and `</name>`, each on a line of its own: the
+    `tag` filter, as in `{{ transcript | tag("transcript") }}`.
+
+    Every prompt sets apart what it injects -- a transcript, a guide, the
+    respondent's words -- this way, so that none of it reads as part of the
+    instructions. A closing tag of the same name inside the content is broken
+    up, so the content cannot end its own block.
+    """
+    text = str(content).strip().replace(f"</{name}>", f"</ {name}>")
+    return f"<{name}>\n{text}\n</{name}>"
+
+
+def bullets(items: Iterable[object]) -> str:
+    """`items` as "- item" lines: the `bullets` filter, as in
+    `{{ previous_probes | bullets | tag("previous_probes") }}`."""
+    return "\n".join(f"- {item}" for item in items)
+
+
+def numbered(items: Iterable[Any], form: str = "{}") -> str:
+    """`items` as "1. item" lines: the `numbered` filter. `form` puts each item
+    in words: "{}" is the item itself, and "({strategy}) {question}" names the
+    fields of a mapping."""
+    return "\n".join(
+        f"{number}. "
+        + (form.format(**item) if isinstance(item, Mapping) else form.format(item))
+        for number, item in enumerate(items, 1)
+    )
 
 
 class BasePrompts(ABC):
@@ -52,6 +83,9 @@ class BasePrompts(ABC):
         # Jinja's built-in `tojson` escapes `<`, `>`, `&` and `'` for HTML safety, which
         # mangles schema descriptions; these prompts are never HTML, so dump plainly.
         self.env.filters["json"] = lambda value: json.dumps(value, indent=2)
+        self.env.filters["tag"] = tag
+        self.env.filters["bullets"] = bullets
+        self.env.filters["numbered"] = numbered
         self.system_prompt = self.generate_system_prompt()
 
     def get_template(self, template_name: str) -> Template:

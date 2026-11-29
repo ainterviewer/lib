@@ -1,7 +1,8 @@
-Below is a qualitative interview so far, as a transcript of the interviewer's questions (Q) and the respondent's answers (A). The current main question is the last main question in it, followed by the follow-up questions asked so far:
-"{{ main_question }}"
+Below is a qualitative interview so far, in <transcript>: the interviewer's questions (Q) and the respondent's answers (A). The current main question, in <main_question>, is the last main question in it, followed by the follow-up questions asked so far.
 
-After the transcript is a numbered list of suggested follow-up questions for the current main question, from the interview guide.
+{{ main_question | tag("main_question") }}
+
+After the transcript, <suggested_probes> holds a numbered list of suggested follow-up questions for the current main question, from the interview guide.
 
 For each suggested question, decide whether the respondent has already answered it, anywhere in the interview, whether or not it was ever asked.
 
@@ -11,11 +12,8 @@ For each suggested question, decide whether the respondent has already answered 
 - If a suggestion asks about several things, count it as answered when the respondent's answers settle its main point and asking it would add little.
 - A suggestion the respondent only touched on in passing, and that could still produce clearly new information, is not answered.
 
-Transcript:
-{{ transcript }}
+{{ transcript | tag("transcript") }}
 
-Suggested follow-up questions:
-{% for suggestion in suggestions -%}
-{{ loop.index }}. {{ suggestion }}
-{% endfor %}
+{{ suggestions | numbered | tag("suggested_probes") }}
+
 Reply with JSON only, in the form {"answered": [the numbers of the answered suggestions]}.

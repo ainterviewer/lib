@@ -1,23 +1,29 @@
-Below is one question from a qualitative interview, with what the interview guide says about it, and a transcript of the respondent's answers (A) to it and to the follow-up questions (Q) asked so far.
+Below is one question from a qualitative interview, in <main_question>, with what the interview guide says about it, and in <transcript> the respondent's answers (A) to it and to the follow-up questions (Q) asked so far.
 {% if section_description %}
-Section of the interview: {{ section_description }}
+The section of the interview it belongs to:
+
+{{ section_description | tag("section_description") }}
 {% endif %}
-Main question: "{{ main_question }}"
+{{ main_question | tag("main_question") }}
 {% if question_description %}
 What the interview guide says about the question:
-"""
-{{ question_description }}
-"""
+
+{{ question_description | tag("question_description") }}
 {% endif %}
-Transcript:
-{{ transcript }}
+{{ transcript | tag("transcript") }}
 
 Decide whether the main question is exhausted: the respondent's answers already cover what the question sets out to learn, so another follow-up question would add little.
 
-Go through what the question asks, and each thing the guide says to find out or ask about. The question is exhausted only when each of them has been answered, does not apply to the respondent, or is no longer needed by a stop rule in the guide.
+{% if question_description -%}
+Go through what the question in <main_question> asks, and each thing the guide's description in <question_description> says to find out or ask about. The question is exhausted only when each of them has been answered, does not apply to the respondent, or is no longer needed by a stop rule in <question_description>.
+{%- else -%}
+Go through what the question in <main_question> asks. The question is exhausted only when all of it has been answered or does not apply to the respondent.
+{%- endif %}
 
-- Judge by what the respondent said, not by how much they wrote: a long answer can leave a point the guide names untouched, and a short one can settle it.
-- If the guide says when to stop, or how many follow-up questions to ask in a case like this one, follow it.
+- Judge by what the respondent said, not by how much they wrote: a long answer can leave a point untouched that the question or the guide names, and a short one can settle it.
+{% if question_description -%}
+- If <question_description> says when to stop, or how many follow-up questions to ask in a case like this one, follow it.
+{% endif -%}
 - Something the respondent has said does not apply to them (they had no such experience, there is nothing of the kind) counts as covered.
 - It is not exhausted while the answers stay general where the question or the guide asks for something concrete.
 - It is exhausted when the respondent has made clear they have no more to say about it: they give the same answer again, or say there is nothing to add.

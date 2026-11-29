@@ -1,21 +1,20 @@
 Please generate a new {{ interview_guide_component }} for a qualitative social science interview conducted by an AI interviewer, following the researcher's instructions.
 
 # Instructions
-{{ instructions }}
+Follow the researcher's instructions:
+
+{{ instructions | tag("researcher_instructions") }}
 {% if interview_guide %}
 # Interview Guide
-The interview guide so far:
+The interview guide so far, as JSON:
 
-```json
-{{ interview_guide }}
-```
-{% endif %}{% if current_section %}
+{{ interview_guide | tag("interview_guide") }}
+{% endif %}
+{%- if current_section %}
 # Current Section
-The new question will be added to the end of this section. Make sure it fits the section's purpose and does not duplicate the questions already in it.
+The new question will be added to the end of the section in <current_section>. Make sure it fits the section's purpose and does not duplicate the questions already in it.
 
-```json
-{{ current_section }}
-```
+{{ current_section | tag("current_section") }}
 {% endif %}
 # Guidelines
 {% if interview_guide_component == "interview guide" -%}
@@ -35,6 +34,6 @@ Write all of its text in {{ translation }}.
 # Response Schema
 Respond in the following format:
 
-```
+```json
 {{ interview_guide_component_schema | json }}
 ```

@@ -117,5 +117,8 @@ async def test_the_agent_maps_the_numbers_back_to_suggestions():
     system, user = agent.chat_api.call_args.args[0]
     assert system["role"] == "system"
     prompt = user["content"]
-    assert '"First?"' in prompt
-    assert "1. Why?\n2. When?\n3. Who else?" in prompt
+    assert "<main_question>\nFirst?\n</main_question>" in prompt
+    assert (
+        "<suggested_probes>\n1. Why?\n2. When?\n3. Who else?\n</suggested_probes>"
+        in prompt
+    )

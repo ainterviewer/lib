@@ -1,4 +1,4 @@
-You are given a text excerpt from a semi-structured interview. Your task is to determine whether the criterion described below is met.
+You are given a text excerpt from a semi-structured interview, in <text>. Your task is to determine whether it meets the criterion in <criterion>.
 {% if classification_examples %}
 
 Here are some examples:
@@ -8,19 +8,13 @@ Here are some examples:
 {% endif %}
 {% if interview_history %}
 
-Here is the previous part of the interview for context:
+The previous part of the interview, for context:
 
-"""interview_context:
-{{ interview_history }}
-"""
+{{ interview_history | tag("interview_context") }}
 {% endif %}
 
-Criterion: "{{ next_question_instruction }}"
+{{ next_question_instruction | tag("criterion") }}
 
-Text to evaluate:
+{{ text | tag("text") }}
 
-"""text:
-{{ text }}
-"""
-
-Does the text above satisfy the criterion? Reply true if yes, false if no.
+Does the text satisfy the criterion? Reply true if yes, false if no.

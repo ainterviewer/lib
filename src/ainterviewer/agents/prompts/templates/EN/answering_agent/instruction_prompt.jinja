@@ -1,14 +1,15 @@
-# Interviewee information
-{{ interviewee_information }}
+# Context
 
-# Transcript:
-The following is a transcript of the last previous part of a qualitative interview.
-{{ transcript }}
+Who you are as the interviewee is described in <interviewee_information>. The last part of the qualitative interview so far is in <transcript>: the interviewer's questions (Q) and the interviewee's answers (A).
+
+{{ interviewee_information | tag("interviewee_information") }}
+
+{{ transcript | tag("transcript") }}
 
 # Task
-Please come up with an answer to the following question that fits with your instructions and the transcript.
+Please come up with an answer to the question in <question> that fits with your instructions and the transcript.
 
-Question: {{ question }}
+{{ question | tag("question") }}
 
 - The answer should be formulated in a way that fits your description.
 - Answers should be in the style of an interview
@@ -21,7 +22,7 @@ Question: {{ question }}
 
 IMPORTANT: Follow the following json schema:
 
-```
+```json
 {{ response_schema | json }}
 ```
 {%- endif %}
