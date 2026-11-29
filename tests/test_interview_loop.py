@@ -694,7 +694,9 @@ async def test_session_cancelled_after_a_timed_message_resumes_at_the_probe(
     interviewer = _interviewer(guide, respondent)
     interviewer.interview_started = datetime.now(UTC) - timedelta(seconds=60)
 
-    async def generate_probe(section_description, question, transcript):
+    async def generate_probe(
+        section_description, question, transcript, open_probes=None
+    ):
         # Falls due between the main question and its first probe.
         guide.timed_messages = [TimedMessage(message="Halfway", time=30)]
         return "Why?"

@@ -626,13 +626,11 @@ class TestInterviewSecurity:
 
         await harness.handle_question()
 
-        # Generated alongside the check, but never sent.
-        assert harness.events == [
-            "ask_question",
-            "generate_probe",
-            "assess",
-            "receive_override",
-        ]
+        # Generated alongside the check, in whichever order the two get going,
+        # but never sent.
+        assert harness.events[0] == "ask_question"
+        assert sorted(harness.events[1:3]) == ["assess", "generate_probe"]
+        assert harness.events[3:] == ["receive_override"]
 
     @pytest.mark.anyio
     async def test_pending_check_is_cancelled_on_failure(self):

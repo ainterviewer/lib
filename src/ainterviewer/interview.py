@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Any, NoReturn, Self
 from uuid import UUID
@@ -103,6 +104,18 @@ def _normalized(text: str) -> str:
     """Text compared for being the same probe: case, surrounding whitespace
     and trailing punctuation aside."""
     return text.strip().rstrip("?!.").strip().casefold()
+
+
+async def _together[A, B](first: Awaitable[A], second: Awaitable[B]) -> tuple[A, B]:
+    """Await both at once. Should one fail, the other is cancelled rather
+    than left running with nobody to read what it returns."""
+    tasks = asyncio.ensure_future(first), asyncio.ensure_future(second)
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        raise
 
 
 class AInterviewer:
@@ -1584,15 +1597,28 @@ class AInterviewer:
 
         self.probing_time = time.time()
 
-        while await self.can_probe(question, section_description):
+        while self.within_probe_limits(question):
             transcript = self.interview_history.get_transcript(
                 probing_context=question.probing_context
             )
+
+            # Whether to go on and which suggestions are still open need
+            # nothing from each other, and the probe needs both: judged side
+            # by side, they cost one round trip before it instead of up to
+            # three. Should probing stop, the suggestions were judged (and
+            # logged) for nothing.
+            go_on, open_probes = await _together(
+                self.can_probe(question, section_description),
+                self.unanswered_suggestions(question, transcript),
+            )
+            if not go_on:
+                break
 
             probe = await self.generate_probe(
                 section_description=section_description,
                 question=question,
                 transcript=transcript,
+                open_probes=open_probes,
             )
 
             # None: no suggestion is left to ask under reword or strict, or
@@ -1626,11 +1652,16 @@ class AInterviewer:
         section_description: str,
         question: Question,
         transcript: str,
+        open_probes: list[str] | None = None,
     ) -> str | SuggestedProbe | None:
         """The next probe: picked from the open suggestions under reword or
         strict, None there once none is left to ask -- and None whenever the
-        model wrote no probe, which ends the probing of this question."""
-        open_probes = await self.unanswered_suggestions(question, transcript)
+        model wrote no probe, which ends the probing of this question.
+
+        `open_probes` are the suggestions `unanswered_suggestions` left open,
+        worked out here when not given."""
+        if open_probes is None:
+            open_probes = await self.unanswered_suggestions(question, transcript)
         previous_probes = [
             probe.question.message
             for probe in self.interview_history.current_question.probes
@@ -1786,33 +1817,39 @@ class AInterviewer:
 
         return picked
 
-    async def can_probe(self, question: Question, section_description: str) -> bool:
+    def within_probe_limits(self, question: Question) -> bool:
+        """Whether the question's limits, on the number of probes and on the
+        time spent probing, leave room for another. Costs no model call, so
+        it is checked before anything that does."""
         if (
             question.max_probes_n is not None
             and self.interview_history.current_probe_index >= question.max_probes_n
         ):
             return False
 
-        if (
+        return not (
             question.max_probes_time is not None
             and question.max_probes_time <= time.time() - self.probing_time
-        ):
+        )
+
+    async def can_probe(self, question: Question, section_description: str) -> bool:
+        """Whether to ask another probe: the limits leave room for one, and
+        the latest answer neither refuses nor, if the guide asks for the
+        check, leaves the question exhausted. The two run side by side."""
+        if not self.within_probe_limits(question):
             return False
 
-        if self.interview_history.current_probe_index > 0:
-            contains_refusal = await self.contains_refusal()
-            if contains_refusal:
-                return False
+        if self.interview_history.current_probe_index == 0:
+            return True
 
-            if (
-                question.check_if_exhausted
-                and await self.has_main_question_been_exhausted(
-                    question, section_description
-                )
-            ):
-                return False
+        if not question.check_if_exhausted:
+            return not await self.contains_refusal()
 
-        return True
+        refused, exhausted = await _together(
+            self.contains_refusal(),
+            self.has_main_question_been_exhausted(question, section_description),
+        )
+        return not (refused or exhausted)
 
     async def has_question_been_answered(self, question: str) -> bool:
         start_time = time.time()

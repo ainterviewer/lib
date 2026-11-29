@@ -1,6 +1,8 @@
 """The checks the interview asks the classification agent for -- a refusal,
-an exhausted question, an already answered one -- each with its own prompt."""
+an exhausted question, an already answered one -- each with its own prompt,
+and the ones before a probe run side by side."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -12,9 +14,12 @@ from ainterviewer.agents.classification_agent import (
     ExhaustedModel,
     RefusalModel,
 )
+from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
 from ainterviewer.interview_guides.history import HistoryMessage, Turn
 from tests.test_condition_branches import Respondent, _interviewer
 from tests.test_interview_loop import _plain_guide
+
+UNAVAILABLE = ModelUnavailable("test", UnavailableReason.STARTING, retry_after=60)
 
 
 def _probed(**first):
@@ -132,3 +137,92 @@ def test_the_guide_sections_of_the_exhaustion_prompt_are_left_out_when_empty():
 
     assert "Section of the interview" not in prompt
     assert "What the interview guide says" not in prompt
+
+
+# ── Side by side ────────────────────────────────────────────────────────────
+
+
+def _waits_for(*others: asyncio.Event, started: asyncio.Event, result):
+    """A check that only finishes once `others` have started too: run one
+    after the other, it times out."""
+
+    async def check(*args, **kwargs):
+        started.set()
+        for other in others:
+            await asyncio.wait_for(other.wait(), timeout=1)
+        return result
+
+    return AsyncMock(side_effect=check)
+
+
+@pytest.mark.anyio
+async def test_refusal_and_exhaustion_are_judged_side_by_side():
+    interviewer, question = _probed(max_probes_n=3, check_if_exhausted=True)
+    refusal, exhaustion = asyncio.Event(), asyncio.Event()
+    interviewer.contains_refusal = _waits_for(exhaustion, started=refusal, result=False)
+    interviewer.has_main_question_been_exhausted = _waits_for(
+        refusal, started=exhaustion, result=True
+    )
+
+    assert await interviewer.can_probe(question, "Section") is False
+
+
+@pytest.mark.anyio
+async def test_open_suggestions_are_judged_alongside_the_checks():
+    interviewer, question = _probed(max_probes_n=2, probes=["When?"])
+    checks, suggestions = asyncio.Event(), asyncio.Event()
+    interviewer.can_probe = _waits_for(suggestions, started=checks, result=False)
+    interviewer.unanswered_suggestions = _waits_for(
+        checks, started=suggestions, result=["When?"]
+    )
+    interviewer.generate_probe = AsyncMock()
+
+    await interviewer.probe(question, "Section")
+
+    interviewer.generate_probe.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_the_open_suggestions_judged_alongside_are_the_ones_probed_from():
+    interviewer, question = _probed(max_probes_n=2, probes=["When?", "Who?"])
+    interviewer.can_probe = AsyncMock(side_effect=[True, False])
+    interviewer.unanswered_suggestions = AsyncMock(return_value=["Who?"])
+    interviewer.generate_probe = AsyncMock(return_value=None)
+
+    await interviewer.probe(question, "Section")
+
+    assert interviewer.generate_probe.call_args.kwargs["open_probes"] == ["Who?"]
+
+
+@pytest.mark.anyio
+async def test_a_check_that_fails_cancels_the_one_beside_it():
+    interviewer, question = _probed(max_probes_n=3, check_if_exhausted=True)
+    cancelled = asyncio.Event()
+
+    async def exhaustion(*args) -> bool:
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return True
+
+    interviewer.contains_refusal = AsyncMock(side_effect=UNAVAILABLE)
+    interviewer.has_main_question_been_exhausted = AsyncMock(side_effect=exhaustion)
+
+    with pytest.raises(ModelUnavailable):
+        await interviewer.can_probe(question, "Section")
+
+    await asyncio.wait_for(cancelled.wait(), timeout=1)
+
+
+@pytest.mark.anyio
+async def test_no_model_is_asked_once_the_probe_limit_is_reached():
+    interviewer, question = _probed(max_probes_n=1, probes=["When?"])
+    interviewer.contains_refusal = AsyncMock()
+    interviewer.unanswered_suggestions = AsyncMock()
+
+    await interviewer.probe(question, "Section")
+
+    interviewer.contains_refusal.assert_not_awaited()
+    interviewer.unanswered_suggestions.assert_not_awaited()
