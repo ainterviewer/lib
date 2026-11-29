@@ -1,0 +1,97 @@
+{
+  "reason": "already_answered",
+  "description": "Synthetic guide questions the respondent has already answered, at least in part. The question should build on what they said: acknowledge it and ask for what is still missing, or whether they would add anything.",
+  "items": [
+    {
+      "name": "enjoyed-most",
+      "language": "EN",
+      "section_description": "The dinner",
+      "question_description": "",
+      "question": "What did you enjoy most about the dinner?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {
+          "question": "How would you describe the dinner overall?",
+          "answer": "Really nice. Meeting old friends from the mentoring programme was the best part, and Tivoli is a lovely venue."
+        }
+      ],
+      "note": "already said: meeting old friends"
+    },
+    {
+      "name": "da-main-reason",
+      "language": "DA",
+      "section_description": "Flytning",
+      "question_description": "",
+      "question": "Hvad var den vigtigste grund til, at du flyttede?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {
+          "question": "Hvorfor valgte du at flytte til København?",
+          "answer": "Jeg fik job her, og min kæreste boede her allerede."
+        },
+        {
+          "question": "Hvad betød det, at din kæreste boede her?",
+          "answer": "Det var nok den vigtigste grund, faktisk. Jobbet var en bonus.",
+          "probe": true
+        }
+      ],
+      "note": "answered in full: still asked, to confirm or add to"
+    },
+    {
+      "name": "change-mind",
+      "language": "EN",
+      "section_description": "Plans for children",
+      "question_description": "Purpose: how settled the respondent's wish not to have more children is.",
+      "question": "Is there anything you can imagine that could make you change your mind?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {
+          "question": "Would you like to have more children at some point?",
+          "answer": "No."
+        },
+        {
+          "question": "What's behind that decision?",
+          "answer": "Two works well for us. And honestly I can't think of anything that would change my mind about it."
+        }
+      ],
+      "note": "must not turn into a hypothetical about the factors named",
+      "calibration": [
+        {
+          "candidate": "If your finances or your energy changed, how would that affect your decision about having more children?",
+          "expect": {
+            "same_question": false,
+            "builds_on_answer": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "school-part",
+      "language": "EN",
+      "section_description": "School choice",
+      "question_description": "",
+      "question": "What mattered most when you chose your children's school, and who took part in the decision?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {
+          "question": "Tell me a little about your children's school.",
+          "answer": "It's the local school, five minutes away. Being close to home mattered most to us."
+        }
+      ],
+      "note": "first part answered: ask who took part",
+      "calibration": [
+        {
+          "candidate": "You said being close to home mattered most – who took part in the decision about the school?",
+          "expect": {
+            "same_question": true,
+            "builds_on_answer": true
+          }
+        }
+      ]
+    }
+  ]
+}

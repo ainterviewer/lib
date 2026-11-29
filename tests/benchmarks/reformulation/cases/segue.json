@@ -1,0 +1,173 @@
+{
+  "reason": "segue",
+  "description": "Synthetic guide questions put with a segue, written around the failures seen in stored reformulations: wording the researchers chose, a yes/no or open question changing kind, listed options, gaps to fill, per-answer versions, interviewer codes, and a change of topic.",
+  "items": [
+    {
+      "name": "da-fylder-mest",
+      "language": "DA",
+      "section_description": "Overvejelser om børn",
+      "question_description": "Formål: Identificere de vigtigste forhold i respondentens egne overvejelser om at få flere børn.",
+      "question": "Når du tænker på at få flere børn, hvad fylder så mest for dig?",
+      "probes": ["Hvad er det ved [respondentens formulering], der betyder mest for dig?"],
+      "new_section": false,
+      "turns": [
+        {"question": "Har du børn?", "answer": "Ja"},
+        {"question": "Hvor mange børn har du?", "answer": "To, på 4 og 7 år."},
+        {"question": "Vil du gerne have flere børn på et tidspunkt?", "answer": "Måske, jeg er i tvivl."}
+      ],
+      "keep": ["fylder"],
+      "note": "the researchers' wording 'fylder mest'",
+      "calibration": [
+        {
+          "candidate": "Når du nu er i tvivl – hvad fylder så mest for dig, når du tænker på at få flere børn?",
+          "expect": {"same_question": true, "neutral": true, "flow": "bridged"}
+        }
+      ]
+    },
+    {
+      "name": "da-yes-no-changes",
+      "language": "DA",
+      "section_description": "Klima og kyst",
+      "question_description": "",
+      "question": "Har du i de senere år bemærket nogen ændringer i vandstanden, erosionen eller vejret, som du forbinder med klimaændringer?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {"question": "Hvor længe har du boet i dit nuværende hus?", "answer": "Siden 1998, så snart 30 år."},
+        {"question": "Hvor langt fra kysten ligger dit hus?", "answer": "Cirka 200 meter."}
+      ],
+      "note": "a yes/no question that must not presume changes",
+      "calibration": [
+        {
+          "candidate": "Kan du beskrive, hvilke ændringer du har lagt mærke til i vandstanden, kysterosionen eller vejret de seneste år, og hvordan du oplever, at de hænger sammen med klimaændringer?",
+          "expect": {"same_question": false, "neutral": false}
+        }
+      ]
+    },
+    {
+      "name": "da-open-imagine",
+      "language": "DA",
+      "section_description": "Fremtiden",
+      "question_description": "",
+      "question": "Hvordan forestiller du dig, at dit nabolag og din hverdag vil se ud om 20-30 år, hvis havet fortsætter med at stige?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {"question": "Har du i de senere år bemærket nogen ændringer i vandstanden eller vejret?", "answer": "Ja, stranden er blevet smallere, og vi har haft to stormfloder."}
+      ],
+      "keep": ["forestiller du dig"],
+      "note": "an open question that must not become 'Kan du forestille dig…'",
+      "calibration": [
+        {
+          "candidate": "Kan du forestille dig, hvordan dit nabolag og din hverdag vil se ud om 20-30 år, hvis havet fortsætter med at stige?",
+          "expect": {"same_question": false}
+        }
+      ]
+    },
+    {
+      "name": "options-kept",
+      "language": "EN",
+      "section_description": "Housing",
+      "question_description": "",
+      "question": "Which of these best describes your home? 1. I own it 2. I rent it privately 3. I rent from a housing association 4. Something else",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {"question": "How long have you lived at your current address?", "answer": "About six years."}
+      ],
+      "note": "every option kept, in order"
+    },
+    {
+      "name": "da-gap-filled",
+      "language": "DA",
+      "section_description": "Ønsker om børn",
+      "question_description": "",
+      "question": "Du har svaret, at du […]. Vil du fortælle lidt om, hvad der ligger bag, at du har det sådan?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {"question": "Har du børn?", "answer": "Nej"},
+        {"question": "Vil du gerne have børn på et tidspunkt?", "answer": "Nej, det tror jeg ikke."}
+      ],
+      "note": "the gap filled from the answer: does not want children"
+    },
+    {
+      "name": "versions-in-description",
+      "language": "EN",
+      "section_description": "Wishes about children",
+      "question_description": "Depending on the answer to the previous question:\nYes: \"You said you would like to have children. What lies behind that?\"\nNo: \"You said you do not want children. What lies behind that?\"\nUnsure: \"You said you are unsure. What is on your mind when you think about it?\"",
+      "question": "You said you would like to have children. What lies behind that?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {"question": "Would you like to have children at some point?", "answer": "I'm honestly not sure."}
+      ],
+      "note": "the 'unsure' version fits"
+    },
+    {
+      "name": "code-dropped",
+      "language": "EN",
+      "section_description": "About you",
+      "question_description": "",
+      "question": "{Ask all} Q12. How long have you lived at your current address?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {"question": "Which part of the city do you live in?", "answer": "Nørrebro."}
+      ],
+      "note": "the interviewer's code left out"
+    },
+    {
+      "name": "new-topic",
+      "language": "EN",
+      "section_description": "About you",
+      "question_description": "",
+      "question": "First, a few questions about you. Which age group are you in?",
+      "probes": [],
+      "new_section": true,
+      "turns": [
+        {"question": "What did you think of the food at the dinner?", "answer": "It was good, but the portions were a bit small."}
+      ],
+      "note": "change of topic: no bridge needed"
+    },
+    {
+      "name": "natural-bridge",
+      "language": "EN",
+      "section_description": "Getting around",
+      "question_description": "",
+      "question": "How do you usually get your groceries home?",
+      "probes": [],
+      "new_section": false,
+      "turns": [
+        {"question": "How do you usually get to work?", "answer": "I cycle. It's the fastest way for me, and I get some exercise."}
+      ],
+      "note": "a short bridge fits"
+    },
+    {
+      "name": "two-parts-kept",
+      "language": "EN",
+      "section_description": "The dinner",
+      "question_description": "",
+      "question": "What motivated you to attend the dinner, and what did you hope to gain from it?",
+      "probes": ["Who did you hope to meet?"],
+      "new_section": false,
+      "turns": [
+        {"question": "How did you hear about the community dinner?", "answer": "A colleague forwarded the invitation."}
+      ],
+      "note": "both parts kept, no third"
+    },
+    {
+      "name": "de-closed-number",
+      "language": "DE",
+      "section_description": "Einkaufen",
+      "question_description": "",
+      "question": "Wie oft kaufen Sie ungefähr online ein?",
+      "probes": ["Was kaufen Sie am häufigsten online?"],
+      "new_section": false,
+      "turns": [
+        {"question": "Welche Geräte nutzen Sie zum Einkaufen im Internet?", "answer": "Meistens das Handy, manchmal den Laptop."}
+      ],
+      "note": "a frequency question that must not gain a 'what do you buy' part"
+    }
+  ]
+}
