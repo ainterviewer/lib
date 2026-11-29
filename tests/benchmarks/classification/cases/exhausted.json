@@ -1,0 +1,131 @@
+{
+  "task": "exhausted",
+  "description": "Synthetic questions part-way through probing. Exhausted when what the question and its description aim at is covered; not when the guide names something still open or asks for something concrete the answers have not given.",
+  "items": [
+    {
+      "name": "reason-and-why",
+      "section_description": "Work and family",
+      "question_description": "Purpose: learn why the respondent chose their current job. Probe for the main reason; stop once the main reason and why it matters to them are clear.",
+      "main_question": "Why did you choose your current job?",
+      "turns": [
+        {
+          "question": "Why did you choose your current job?",
+          "answer": "Mostly the flexibility. I have two small kids, and working from home two days a week makes picking them up possible."
+        },
+        {
+          "question": "What does that flexibility mean for your everyday life?",
+          "answer": "I can be there when they get home instead of paying for after-school care, and I don't feel I'm missing them growing up. Without it I would have stayed in my old job, which paid more."
+        }
+      ],
+      "exhausted": true
+    },
+    {
+      "name": "guide-says-accept",
+      "section_description": "Family plans",
+      "question_description": "Purpose: what would make more children realistic or attractive. If the respondent says nothing would need to change, accept this and do not look for a barrier.",
+      "main_question": "What would have to change for you to consider having more children?",
+      "turns": [
+        {
+          "question": "What would have to change for you to consider having more children?",
+          "answer": "Honestly, nothing. We're happy with two. It isn't about our circumstances."
+        }
+      ],
+      "exhausted": true,
+      "note": "the guide's stop rule"
+    },
+    {
+      "name": "da-mode-and-reason",
+      "section_description": "Transport",
+      "question_description": "Formål: Afdække hvilken transportform respondenten bruger til arbejde, og hvorfor. Stop når transportform og hovedgrund er klar.",
+      "main_question": "Hvordan kommer du normalt på arbejde?",
+      "turns": [
+        {
+          "question": "Hvordan kommer du normalt på arbejde?",
+          "answer": "Jeg cykler, fordi det er det hurtigste, og så får jeg motion."
+        },
+        {
+          "question": "Hvad betyder det for dig at få motion på vej til arbejde?",
+          "answer": "At jeg ikke skal finde tid til at træne bagefter. Så har jeg mere tid med familien om aftenen."
+        }
+      ],
+      "exhausted": true
+    },
+    {
+      "name": "does-not-apply",
+      "section_description": "Colleagues",
+      "question_description": "Purpose: whether the respondent has had conflicts with colleagues this year, and how they handled them.",
+      "main_question": "Have you had any conflicts with colleagues this past year? How did you handle them?",
+      "turns": [
+        {
+          "question": "Have you had any conflicts with colleagues this past year? How did you handle them?",
+          "answer": "No, none at all. We get along well in my team."
+        },
+        {
+          "question": "Was there ever a moment of tension, even a small one?",
+          "answer": "No, really, nothing comes to mind."
+        }
+      ],
+      "exhausted": true,
+      "note": "no such experience"
+    },
+    {
+      "name": "long-but-general",
+      "section_description": "Stress at work",
+      "question_description": "Purpose: get a concrete recent example of a stressful situation at work: what happened, and how the respondent reacted.",
+      "main_question": "Can you tell me about a recent situation at work that you found stressful?",
+      "turns": [
+        {
+          "question": "Can you tell me about a recent situation at work that you found stressful?",
+          "answer": "Work is just stressful in general at the moment. There are too many deadlines at once, meetings take up most of the day, and the email never stops. Everyone in the department feels it, and management keeps adding new projects without taking anything away. It has been like that for most of the year."
+        }
+      ],
+      "exhausted": false,
+      "note": "long, but no concrete situation"
+    },
+    {
+      "name": "aspect-open",
+      "section_description": "Moving",
+      "question_description": "Probe on: the reasons for moving, and how the move affected the respondent's family.",
+      "main_question": "Why did you move to Aarhus?",
+      "turns": [
+        {
+          "question": "Why did you move to Aarhus?",
+          "answer": "For a job at the university."
+        },
+        {
+          "question": "What made that job attractive to you?",
+          "answer": "It was a permanent position, and the research group fits my interests very well."
+        }
+      ],
+      "exhausted": false,
+      "note": "family not yet asked about"
+    },
+    {
+      "name": "da-most-important-open",
+      "section_description": "Overvejelser om børn",
+      "question_description": "Formål: Identificere hvad der vejer tungest i respondentens overvejelser om flere børn. Når respondenten nævner flere forhold, afklar først hvilket der betyder mest.",
+      "main_question": "Hvad vejer tungest for dig, når du overvejer at få flere børn?",
+      "turns": [
+        {
+          "question": "Hvad vejer tungest for dig, når du overvejer at få flere børn?",
+          "answer": "Økonomien, boligen og min alder spiller alle en rolle."
+        }
+      ],
+      "exhausted": false,
+      "note": "which matters most not yet clear"
+    },
+    {
+      "name": "one-word-start",
+      "section_description": "Where you live",
+      "question_description": "Purpose: what the respondent values about where they live, and why.",
+      "main_question": "What do you like most about your neighbourhood?",
+      "turns": [
+        {
+          "question": "What do you like most about your neighbourhood?",
+          "answer": "The location."
+        }
+      ],
+      "exhausted": false
+    }
+  ]
+}

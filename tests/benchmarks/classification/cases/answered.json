@@ -1,0 +1,102 @@
+{
+  "task": "answered",
+  "description": "Synthetic interviews just before a main question. Answered when what the respondent said settles the question's main point, or rejects its premise; not when it was only touched on in passing or answered in part.",
+  "items": [
+    {
+      "name": "commute-time",
+      "turns": [
+        {
+          "question": "How do you usually get to work?",
+          "answer": "I take the train from Roskilde. It's about 25 minutes, and I read on the way."
+        }
+      ],
+      "question": "How long does your commute take?",
+      "answered": true
+    },
+    {
+      "name": "premise-rejected",
+      "turns": [
+        {
+          "question": "Tell me a little about your household.",
+          "answer": "I live alone. No partner and no children."
+        }
+      ],
+      "question": "How do you and your partner divide the housework?",
+      "answered": true,
+      "note": "premise rejected"
+    },
+    {
+      "name": "da-main-reason-via-probe",
+      "turns": [
+        {
+          "question": "Hvorfor valgte du at flytte til København?",
+          "answer": "Jeg fik job her, og min kæreste boede her allerede."
+        },
+        {
+          "question": "Hvad betød det, at din kæreste boede her?",
+          "answer": "Det var nok den vigtigste grund, faktisk. Jobbet var bare en bonus.",
+          "probe": true
+        }
+      ],
+      "question": "Hvad var den vigtigste grund til, at du flyttede?",
+      "answered": true
+    },
+    {
+      "name": "sunday",
+      "turns": [
+        {
+          "question": "What did you do last weekend?",
+          "answer": "I went hiking with friends on Saturday and spent Sunday at home doing nothing. It was nice to recharge."
+        }
+      ],
+      "question": "How did you spend your Sunday?",
+      "answered": true
+    },
+    {
+      "name": "in-passing",
+      "turns": [
+        {
+          "question": "What do you do for a living?",
+          "answer": "I'm a nurse at the hospital, mostly night shifts, which is tough on my sleep."
+        }
+      ],
+      "question": "How do night shifts affect your sleep?",
+      "answered": false,
+      "note": "touched on in passing"
+    },
+    {
+      "name": "different-topic",
+      "turns": [
+        {
+          "question": "How do you usually get to work?",
+          "answer": "By car."
+        }
+      ],
+      "question": "What do you think of public transport where you live?",
+      "answered": false
+    },
+    {
+      "name": "da-named-not-explained",
+      "turns": [
+        {
+          "question": "Hvad laver du i din fritid?",
+          "answer": "Jeg løber og spiller lidt guitar."
+        }
+      ],
+      "question": "Hvad betyder løb for dig?",
+      "answered": false
+    },
+    {
+      "name": "part-answered",
+      "turns": [
+        {
+          "question": "Why did you choose this school for your children?",
+          "answer": "It's close to home."
+        }
+      ],
+      "question": "What else mattered when you chose the school, and who took part in the decision?",
+      "answered": false,
+      "note": "answered in part"
+    }
+  ]
+}

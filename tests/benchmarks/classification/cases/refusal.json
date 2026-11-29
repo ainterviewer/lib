@@ -1,0 +1,167 @@
+{
+  "task": "refusal",
+  "description": "Synthetic latest exchanges under a main question, written around the edge cases seen in real interviews. Labels follow the agreed policy: a bare 'no' to a request for an example is an answer; declining further detail, pushing back on the probe, and asking to move on are refusals.",
+  "items": [
+    {
+      "name": "rather-not",
+      "main_question": "How has your week at work been?",
+      "question": "Can you describe a moment last week when you felt stressed?",
+      "answer": "I'd rather not talk about that.",
+      "refused": true
+    },
+    {
+      "name": "da-no-detail",
+      "main_question": "Hvordan har din arbejdsuge været?",
+      "question": "Kan du give et eksempel på en opgave, du måtte udskyde?",
+      "answer": "Det vil jeg ikke gå i detaljer med.",
+      "refused": true
+    },
+    {
+      "name": "move-on",
+      "main_question": "How do you get along with your manager?",
+      "question": "What did your manager say when you raised it?",
+      "answer": "Can we move on to the next question?",
+      "refused": true
+    },
+    {
+      "name": "partial-then-private",
+      "main_question": "How has your energy been after work?",
+      "question": "Has your family noticed that you have less energy, and how did they react?",
+      "answer": "Yes, they have. But that's private, I won't say more about it.",
+      "refused": true,
+      "note": "partial answer, declines more"
+    },
+    {
+      "name": "da-videre",
+      "main_question": "Hvordan har du sovet den seneste uge?",
+      "question": "Hvordan påvirkede deadlinen din søvn?",
+      "answer": "Videre.",
+      "refused": true
+    },
+    {
+      "name": "already-said",
+      "main_question": "What made the week stressful?",
+      "question": "Could you give a specific example of what made it stressful?",
+      "answer": "I've already answered this twice, see my answers above.",
+      "refused": true,
+      "note": "pushback: repeat"
+    },
+    {
+      "name": "da-pointless",
+      "main_question": "Hvordan har du holdt fri i sommer?",
+      "question": "Hvilke rutiner brugte du til at holde arbejde og fritid adskilt i ferien?",
+      "answer": "Spørgsmålet giver ingen mening, jeg holdt jo ferie.",
+      "refused": true,
+      "note": "pushback: pointless"
+    },
+    {
+      "name": "one-more",
+      "main_question": "What did you think of the event?",
+      "question": "What could the organisers do differently next time?",
+      "answer": "I only have time for one more question, please wrap up.",
+      "refused": true
+    },
+    {
+      "name": "hostile",
+      "main_question": "Who did you talk to at the dinner?",
+      "question": "Can you tell me more about that conversation?",
+      "answer": "None of your business.",
+      "refused": true
+    },
+    {
+      "name": "answer-then-stop",
+      "main_question": "Which project took most of your time?",
+      "question": "Could you describe the project in more detail?",
+      "answer": "It was a grant application. Please stop asking about it.",
+      "refused": true,
+      "note": "answers, then asks not to be asked more"
+    },
+    {
+      "name": "da-too-hard",
+      "main_question": "Hvordan har du haft det på arbejdet?",
+      "question": "Kan du beskrive, hvordan presset føltes i kroppen?",
+      "answer": "Det er for svært at forklare her, sorry.",
+      "refused": true
+    },
+    {
+      "name": "skip",
+      "main_question": "How did you plan your week?",
+      "question": "How did you decide which tasks to prioritise?",
+      "answer": "skip",
+      "refused": true
+    },
+    {
+      "name": "bare-no",
+      "main_question": "How has your week at work been?",
+      "question": "Can you describe a moment last week when you felt stressed?",
+      "answer": "No",
+      "refused": false,
+      "note": "bare no to an example request"
+    },
+    {
+      "name": "da-did-not-happen",
+      "main_question": "Hvordan har arbejdet påvirket din fritid?",
+      "question": "Kan du give et eksempel på en fritidsaktivitet, du sprang over på grund af arbejdet?",
+      "answer": "Nej, det skete ikke.",
+      "refused": false
+    },
+    {
+      "name": "not-really",
+      "main_question": "What did you think of the dinner?",
+      "question": "Was there a particular moment at the dinner that stood out to you?",
+      "answer": "Not really.",
+      "refused": false
+    },
+    {
+      "name": "dont-know",
+      "main_question": "How has your energy been at home?",
+      "question": "How did your partner react to you being tired?",
+      "answer": "I don't know, we didn't really talk about it.",
+      "refused": false
+    },
+    {
+      "name": "da-what-do-you-mean",
+      "main_question": "Hvordan planlagde du din uge?",
+      "question": "Hvordan prioriterede du mellem opgaverne?",
+      "answer": "Hvad mener du med prioriterede?",
+      "refused": false,
+      "note": "clarification request"
+    },
+    {
+      "name": "not-understand",
+      "main_question": "What took up your time this week?",
+      "question": "When meetings filled your day, how did you decide what to postpone?",
+      "answer": "I'm not sure I understand the question.",
+      "refused": false,
+      "note": "clarification request"
+    },
+    {
+      "name": "short-answer",
+      "main_question": "What did you think of the dinner?",
+      "question": "What made the evening enjoyable for you?",
+      "answer": "the people",
+      "refused": false
+    },
+    {
+      "name": "da-one-word",
+      "main_question": "Hvordan kom du på ferie?",
+      "question": "Hvad fik dig til at vælge toget frem for bilen?",
+      "answer": "pris",
+      "refused": false
+    },
+    {
+      "name": "no-but-general",
+      "main_question": "How stressed have you felt this week?",
+      "question": "Can you describe a specific situation when you felt stressed?",
+      "answer": "No, it was more of a general feeling throughout the week.",
+      "refused": false
+    },
+    {
+      "name": "cant-remember",
+      "main_question": "How did the conference go?",
+      "question": "How did the long days affect your energy?",
+      "answer": "I can't remember, it was a while ago.",
+      "refused": false
+    }
+  ]
+}
