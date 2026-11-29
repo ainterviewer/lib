@@ -433,17 +433,41 @@ class ClassificationAgentPrompts(BasePrompts):
             suggestions=suggestions,
         )
 
+    def generate_refusal_prompt(
+        self,
+        main_question: str,
+        turn: str,
+    ) -> str:
+        return self.get_template("classification_agent/refusal_prompt.jinja").render(
+            main_question=main_question,
+            turn=turn,
+        )
 
-class VisualAgentPrompts(BasePrompts):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.description_prompt = self.generate_description_prompt()
+    def generate_exhausted_prompt(
+        self,
+        section_description: str,
+        question_description: str,
+        main_question: str,
+        transcript: str,
+    ) -> str:
+        return self.get_template("classification_agent/exhausted_prompt.jinja").render(
+            section_description=section_description,
+            question_description=question_description,
+            main_question=main_question,
+            transcript=transcript,
+        )
 
-    def generate_system_prompt(self) -> str:
-        return self.get_template("visual_agent/system_prompt.jinja").render()
-
-    def generate_description_prompt(self) -> str:
-        return self.get_template("visual_agent/instruction_prompt.jinja").render()
+    def generate_answered_question_prompt(
+        self,
+        question: str,
+        transcript: str,
+    ) -> str:
+        return self.get_template(
+            "classification_agent/answered_question_prompt.jinja"
+        ).render(
+            question=question,
+            transcript=transcript,
+        )
 
 
 class ReformulationAgentPrompts(BasePrompts):
@@ -466,3 +490,15 @@ class ReformulationAgentPrompts(BasePrompts):
             additional_guidelines=additional_guidelines,
             translation=self.translation,
         )
+
+
+class VisualAgentPrompts(BasePrompts):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.description_prompt = self.generate_description_prompt()
+
+    def generate_system_prompt(self) -> str:
+        return self.get_template("visual_agent/system_prompt.jinja").render()
+
+    def generate_description_prompt(self) -> str:
+        return self.get_template("visual_agent/instruction_prompt.jinja").render()

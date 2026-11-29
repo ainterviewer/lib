@@ -1817,10 +1817,8 @@ class AInterviewer:
     async def has_question_been_answered(self, question: str) -> bool:
         start_time = time.time()
         transcript = self.interview_history.get_transcript(with_excludes=True)
-        response = await self.classification_agent.classify(
-            question,
-            "The question has already been answered by the user in the interview",
-            transcript,
+        response = await self.classification_agent.is_question_answered(
+            question=question, transcript=transcript
         )
 
         time_spend = time.time() - start_time
@@ -1903,9 +1901,9 @@ class AInterviewer:
         self, question: Question, section_description: str
     ) -> bool:
         start_time = time.time()
-        transcript = self.interview_history.current_question.transcribe(
-            with_descriptions=True
-        )
+        # The description is given to the agent on its own, so it is left out
+        # of the transcript.
+        transcript = self.interview_history.current_question.transcribe()
 
         context = json.dumps(
             {
@@ -1915,10 +1913,11 @@ class AInterviewer:
             }
         )
 
-        response = await self.classification_agent.classify(
-            context,
-            "The main question has been extensively and satisfactorily answered by the user",
-            transcript,
+        response = await self.classification_agent.is_question_exhausted(
+            section_description=section_description,
+            question_description=question.description or "",
+            main_question=question.main_question,
+            transcript=transcript,
         )
 
         time_spend = time.time() - start_time
@@ -1949,11 +1948,9 @@ class AInterviewer:
         assert turn is not None, "No turn to check for a refusal"
 
         current_turn_transcript = turn.transcribe()
-        contains_refusal = await self.classification_agent.classify(
-            current_turn_transcript,
-            "The respondent explicitly refuses to answer the question or expresses a wish to skip to the next question",
-            interview_history="Main question: "
-            + question.main_question.question.message,
+        contains_refusal = await self.classification_agent.contains_refusal(
+            main_question=question.main_question.question.message,
+            turn=current_turn_transcript,
         )
         time_spend = time.time() - now
 

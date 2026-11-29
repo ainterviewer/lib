@@ -859,28 +859,27 @@ async def test_exhaustion_is_judged_with_the_section_description():
     guide = _plain_guide()
     interviewer = _interviewer(guide, Respondent({}))
     question = guide.question_sections[0].questions[0]
+    question.description = "About the first"
     history = interviewer.interview_history
     history.add_section("Section")
     history.add_question(
         question_description="About the first",
         main_question=Turn(question=HistoryMessage(message="First?")),
     )
-    contexts = []
-
-    async def classify(
-        text: str,
-        next_question_instruction: str,
-        interview_history: str | None = None,
-        classification_examples=None,
-    ) -> bool:
-        contexts.append(json.loads(text))
-        return False
-
-    interviewer.classification_agent.classify = classify
+    history.add_answer(HistoryMessage(message="Yes"))
+    judge = interviewer.classification_agent.is_question_exhausted = AsyncMock(
+        return_value=False
+    )
 
     await interviewer.has_main_question_been_exhausted(question, "The section")
 
-    assert contexts[0]["section_description"] == "The section"
+    # The description is given on its own, not repeated in the transcript.
+    assert judge.call_args.kwargs == {
+        "section_description": "The section",
+        "question_description": "About the first",
+        "main_question": "First?",
+        "transcript": "Q: First?\nA: Yes",
+    }
 
 
 # ── Images ──────────────────────────────────────────────────────────────────
