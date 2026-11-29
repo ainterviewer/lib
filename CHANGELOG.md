@@ -4,6 +4,33 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.9.0] - 2026-11-29
+
+### Features
+
+- (interview) Judge refusals, exhaustion and answered questions with prompts of their own
+
+### Bug Fixes
+
+- (interview) Don't ask an empty probe or reformulation
+- (interview) Reformulate a question without changing what it asks
+- (prompts) Set what each prompt injects apart in tags
+
+### Performance
+
+- (probing) Run the checks before a probe side by side
+
+### Internal
+
+- (llm) Route chat() through a provider table
+- (lpm) Rename local model name variable
+- (probing) Store DICE probes as tasks for evaluation
+- (lpm) Remove the unused classification token helpers
+- (benchmarks) Add a benchmark for the classification checks
+- (benchmarks) Add a benchmark for question reformulation
+- (benchmarks) Add a benchmark for the security agent
+- (benchmarks) Run against the self-hosted model and older templates
+
 ## [0.8.15] - 2026-11-28
 
 ### Bug Fixes
