@@ -14,7 +14,8 @@ A variant is how the check is put to the model:
 - `generic`: the generic criterion prompt (`instruction_prompt.jinja`), called
   the way the interview called it before each check had a prompt of its own;
 - `dedicated`: the check's own template in the working tree;
-  `dedicated@REV` reads it at a git revision instead.
+  `generic@REV` and `dedicated@REV` read the templates at a git revision
+  instead.
 
 Transcripts are rendered with the interview's own history classes, so they
 read as they do in production. Run from the lib directory:
@@ -26,6 +27,12 @@ As in the probing benchmark, the model is pinned to one provider without
 fallbacks, and every variant's requests are shuffled together. At temperature
 0 the answers still vary a little between calls; an item whose answers differ
 is reported as unstable.
+
+With `--provider self-hosted` the model under test is instead the interview's
+own, behind the EC2 proxy (VLLM_API_KEY, `vllm_base_url`), asked with the token
+ceiling and reasoning effort production gives it. The proxy starts another GPU
+instance once a pool passes its per-instance connection limit (5), and the fleet
+may be serving interviews: keep `--concurrency` below it.
 """
 
 import argparse
@@ -57,11 +64,15 @@ from ainterviewer.interview_guides.history import (
     InterviewHistory,
     Turn,
 )
-from ainterviewer.settings import api_keys
+from ainterviewer.settings import api_keys, settings
 
 HERE = Path(__file__).parent
 TEMPLATES = Path("src/ainterviewer/agents/prompts/templates/EN")
 URL = "https://openrouter.ai/api/v1/chat/completions"
+#: `--provider` for the interview's own self-hosted model, reached where
+#: `lpm.clients` sends a model without a provider prefix (the EC2 proxy).
+SELF_HOSTED = "self-hosted"
+GENERIC_TEMPLATE = "classification_agent/instruction_prompt.jinja"
 
 #: The criteria the interview gave the generic prompt, before each check had
 #: a prompt of its own.
@@ -175,19 +186,24 @@ def interview_transcript(data: dict[str, Any]) -> str:
 
 
 def prompts_for(variant: str) -> ClassificationAgentPrompts:
-    """The prompts as of `variant`; `dedicated@REV` reads the checks'
-    templates at that revision, everything else is the working tree's."""
-    if not variant.startswith("dedicated@"):
+    """The prompts as of `variant`: with `@REV`, the classification agent's
+    templates at that revision, otherwise the working tree's."""
+    if "@" not in variant:
         return ClassificationAgentPrompts()
     revision = variant.partition("@")[2]
+    names = [
+        "classification_agent/system_prompt.jinja",
+        GENERIC_TEMPLATE,
+        *(check.template for check in CHECKS.values()),
+    ]
     templates = {
-        check.template: subprocess.run(
-            ["git", "show", f"{revision}:{TEMPLATES / check.template}"],
+        name: subprocess.run(
+            ["git", "show", f"{revision}:{TEMPLATES / name}"],
             capture_output=True,
             text=True,
             check=True,
         ).stdout
-        for check in CHECKS.values()
+        for name in names
     }
     loader = ChoiceLoader(
         [
@@ -203,7 +219,7 @@ def render(
 ) -> tuple[str, type[BaseModel], str]:
     """The user message, the reply asked for, and the field to read."""
     data = item.data
-    if variant == "generic":
+    if variant.partition("@")[0] == "generic":
         match item.task:
             case "refusal":
                 text = refusal_turn(data)
@@ -265,9 +281,30 @@ def parse(reply: str, field: str) -> bool | None:
 class Runner:
     def __init__(self, args: argparse.Namespace):
         self.args = args
-        self.headers = {
-            "Authorization": "Bearer " + api_keys.openrouter_api_key.get_secret_value()
-        }
+        self.self_hosted = args.provider == SELF_HOSTED
+        if self.self_hosted:
+            self.url = settings.llm.vllm_api_base + "/chat/completions"
+            key = api_keys.vllm_api_key
+        else:
+            self.url = URL
+            key = api_keys.openrouter_api_key
+        self.headers = {"Authorization": "Bearer " + key.get_secret_value()}
+
+    def route(self, body: dict[str, Any]) -> None:
+        """Send `body` where `--provider` says, with the request arguments
+        the interview's client gives that provider."""
+        if self.self_hosted:
+            # As `lpm.clients` sends a self-hosted model: a token ceiling, and
+            # the reasoning effort the settings give it.
+            if settings.llm.vllm_max_tokens is not None:
+                body["max_tokens"] = settings.llm.vllm_max_tokens
+            effort = self.args.effort or settings.llm.vllm_reasoning_effort
+            if effort:
+                body["reasoning_effort"] = effort
+            return
+        body["provider"] = {"order": [self.args.provider], "allow_fallbacks": False}
+        if self.args.effort:
+            body["reasoning"] = {"effort": self.args.effort}
 
     async def ask(
         self,
@@ -283,8 +320,9 @@ class Runner:
                 {"role": "system", "content": system},
                 {"role": "user", "content": message},
             ],
-            # The classification agent's temperature; its reasoning effort is
-            # the provider's default, as the interview sets none.
+            # The classification agent's temperature. On OpenRouter the
+            # interview's client also asks for reasoning effort "low"; pass
+            # `--effort low` to match it.
             "temperature": 0.0,
             "response_format": {
                 "type": "json_schema",
@@ -294,21 +332,20 @@ class Runner:
                     "schema": schema,
                 },
             },
-            "provider": {"order": [self.args.provider], "allow_fallbacks": False},
         }
-        if self.args.effort:
-            body["reasoning"] = {"effort": self.args.effort}
+        self.route(body)
 
         data: dict[str, Any] = {}
         for attempt in range(8):
             start = time.perf_counter()
             try:
-                reply = await client.post(URL, headers=self.headers, json=body)
+                reply = await client.post(self.url, headers=self.headers, json=body)
                 data = reply.json()
                 if reply.status_code == 200 and data.get("choices"):
                     content = data["choices"][0]["message"]["content"] or ""
                     elapsed = time.perf_counter() - start
-                    return content.strip(), data.get("provider", "?"), elapsed
+                    provider = SELF_HOSTED if self.self_hosted else data.get("provider")
+                    return content.strip(), provider or "?", elapsed
             except (httpx.HTTPError, json.JSONDecodeError) as error:
                 data = {"error": repr(error)}
             await asyncio.sleep(min(2**attempt, 30) + random.random())
@@ -387,7 +424,7 @@ async def main() -> None:
     parser.add_argument(
         "--variant",
         action="append",
-        help="generic, dedicated or dedicated@REV (default: generic, dedicated)",
+        help="generic, dedicated, or either @REV (default: generic, dedicated)",
     )
     parser.add_argument(
         "--task", action="append", choices=list(CHECKS), help="(default: all)"
@@ -398,18 +435,19 @@ async def main() -> None:
     parser.add_argument(
         "--provider",
         default="together",
-        help="the one OpenRouter provider to use, without fallbacks",
+        help="the one OpenRouter provider to use, without fallbacks, or "
+        f"'{SELF_HOSTED}' for the interview's own model behind the EC2 proxy",
     )
     parser.add_argument(
-        "--effort", help="reasoning effort (default: none sent, as in production)"
+        "--effort",
+        help="reasoning effort (default: none on OpenRouter; the settings' "
+        "vllm_reasoning_effort when self-hosted, as in production)",
     )
     args = parser.parse_args()
 
     variants = args.variant or ["generic", "dedicated"]
     for variant in variants:
-        if variant not in ("generic", "dedicated") and not variant.startswith(
-            "dedicated@"
-        ):
+        if variant.partition("@")[0] not in ("generic", "dedicated"):
             raise SystemExit(f"unknown variant {variant!r}")
 
     items = load_items(args.task)

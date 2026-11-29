@@ -13,13 +13,21 @@ working tree; everything else (system prompt, default slots, rendering code)
 is the working tree's. Appending `:trim` drops the suggested probes the case
 marks as already answered (`covered_suggestions`); `:classify` instead asks the
 model under test which ones are answered before each probe, as a production
-step would, and reports its agreement with the labels and its latency. Run from the lib directory:
+step would -- with the answered-suggestions template at the same revision -- and
+reports its agreement with the labels and its latency. Run from the lib directory:
 
     uv run python tests/benchmarks/probing/run.py \\
         --variant v0.7.11=6666190 --variant HEAD=HEAD --variant HEAD+trim=HEAD:trim
 
 This makes paid OpenRouter calls (OPENROUTER_API_KEY): n x cases x variants
-probes, each judged once. How to read the results:
+probes, each judged once. With `--provider self-hosted` the model under test
+(not the judge) is instead the interview's own, behind the EC2 proxy
+(VLLM_API_KEY, `vllm_base_url`), asked with the token ceiling and reasoning
+effort production gives it. The proxy starts another GPU instance once a pool
+passes its per-instance connection limit (5), and the fleet may be serving
+interviews: keep `--concurrency` below it.
+
+How to read the results:
 
 - Requests from all variants are shuffled together, so drift during a run
   (load, provider changes) affects every variant equally.
@@ -54,12 +62,16 @@ from ainterviewer.agents.prompts.agent_prompts import (
     ClassificationAgentPrompts,
     ProbingAgentPrompts,
 )
-from ainterviewer.settings import api_keys
+from ainterviewer.settings import api_keys, settings
 
 HERE = Path(__file__).parent
 TEMPLATE = "probing_agent/instruction_prompt.jinja"
 TEMPLATE_PATH = Path("src/ainterviewer/agents/prompts/templates/EN") / TEMPLATE
+CLASSIFY_TEMPLATE = "classification_agent/answered_suggestions_prompt.jinja"
 URL = "https://openrouter.ai/api/v1/chat/completions"
+#: `--provider` for the interview's own self-hosted model, reached where
+#: `lpm.clients` sends a model without a provider prefix (the EC2 proxy).
+SELF_HOSTED = "self-hosted"
 LABELS = ("REPEAT", "ELABORATION", "NEW")
 
 
@@ -166,6 +178,9 @@ class Runner:
         self.headers = {
             "Authorization": "Bearer " + api_keys.openrouter_api_key.get_secret_value()
         }
+        self.self_hosted_headers = {
+            "Authorization": "Bearer " + api_keys.vllm_api_key.get_secret_value()
+        }
 
     async def complete(
         self,
@@ -180,19 +195,35 @@ class Runner:
             "model": model,
             "messages": messages,
             "temperature": temperature,
-            "reasoning": {"effort": effort},
         }
-        if pin:
-            body["provider"] = {"order": [self.args.provider], "allow_fallbacks": False}
+        url, headers = URL, self.headers
+        # The model under test is the pinned one; the judge always goes to
+        # OpenRouter.
+        self_hosted = pin and self.args.provider == SELF_HOSTED
+        if self_hosted:
+            # As `lpm.clients` sends a self-hosted model.
+            url = settings.llm.vllm_api_base + "/chat/completions"
+            headers = self.self_hosted_headers
+            body["reasoning_effort"] = effort
+            if settings.llm.vllm_max_tokens is not None:
+                body["max_tokens"] = settings.llm.vllm_max_tokens
+        else:
+            body["reasoning"] = {"effort": effort}
+            if pin:
+                body["provider"] = {
+                    "order": [self.args.provider],
+                    "allow_fallbacks": False,
+                }
 
         data: dict[str, Any] = {}
         for attempt in range(8):
             try:
-                response = await client.post(URL, headers=self.headers, json=body)
+                response = await client.post(url, headers=headers, json=body)
                 data = response.json()
                 if response.status_code == 200 and data.get("choices"):
                     content = data["choices"][0]["message"]["content"] or ""
-                    return content.strip(), data.get("provider", "?")
+                    provider = SELF_HOSTED if self_hosted else data.get("provider")
+                    return content.strip(), provider or "?"
             except (httpx.HTTPError, json.JSONDecodeError) as error:
                 data = {"error": repr(error)}
             await asyncio.sleep(min(2**attempt, 30) + random.random())
@@ -205,16 +236,22 @@ class Runner:
         )
 
     async def classify(
-        self, client: httpx.AsyncClient, case: Case
+        self, client: httpx.AsyncClient, case: Case, template: str
     ) -> tuple[set[str], float]:
         """Ask the model under test which suggested probes are already answered,
-        as a production step before probing would. Returns them and the time
-        the call took."""
+        as a production step before probing would, with the answered-suggestions
+        `template`. Returns them and the time the call took."""
         if not case.suggested_probes:
             return set(), 0.0
         # The production prompt (`ClassificationAgent.answered_suggestions`),
         # on the same transcript the probing agent gets.
-        prompts = ClassificationAgentPrompts(lang=case.language)
+        loader = ChoiceLoader(
+            [
+                DictLoader({CLASSIFY_TEMPLATE: template}),
+                PackageLoader("ainterviewer.agents.prompts.templates", "EN"),
+            ]
+        )
+        prompts = ClassificationAgentPrompts(lang=case.language, template_loader=loader)
         content = prompts.generate_answered_suggestions_prompt(
             transcript=case.transcript,
             main_question=case.main_question,
@@ -296,13 +333,13 @@ class Runner:
         return not wrong
 
 
-def template_at(revision: str) -> str:
+def template_at(revision: str, path: Path = TEMPLATE_PATH) -> str:
     if revision == "worktree":
-        return TEMPLATE_PATH.read_text()
+        return path.read_text()
     if revision.endswith(".jinja"):
         return Path(revision).read_text()
     return subprocess.run(
-        ["git", "show", f"{revision}:{TEMPLATE_PATH}"],
+        ["git", "show", f"{revision}:{path}"],
         capture_output=True,
         text=True,
         check=True,
@@ -396,7 +433,8 @@ async def main() -> None:
     parser.add_argument(
         "--provider",
         default="together",
-        help="OpenRouter provider to pin the model to (DeepInfra, production's preference, is often rate-limited)",
+        help="OpenRouter provider to pin the model to (DeepInfra, production's preference, is often rate-limited), "
+        f"or '{SELF_HOSTED}' for the interview's own model behind the EC2 proxy",
     )
     parser.add_argument("--judge-model", default="anthropic/claude-sonnet-5.5")
     parser.add_argument("--ignore-calibration", action="store_true")
@@ -420,12 +458,19 @@ async def main() -> None:
                 f"[{case.name}] covered_suggestions not suggested: {unknown}"
             )
 
-    setups: dict[str, tuple[str, str]] = {}
+    # The probing template, the option, and the answered-suggestions template
+    # `:classify` asks with -- at the variant's revision, or the working tree's
+    # when the variant is a template file.
+    setups: dict[str, tuple[str, str, str]] = {}
     for name, spec in variants.items():
         revision, _, option = spec.partition(":")
         if option not in ("", "trim", "classify"):
             raise SystemExit(f"unknown variant option {option!r} in {spec!r}")
-        setups[name] = (template_at(revision), option)
+        classify_revision = "worktree" if revision.endswith(".jinja") else revision
+        classify_template = template_at(
+            classify_revision, TEMPLATE_PATH.parents[1] / CLASSIFY_TEMPLATE
+        )
+        setups[name] = (template_at(revision), option, classify_template)
 
     jobs = [(case, name) for case in cases for name in variants for _ in range(args.n)]
     random.shuffle(jobs)
@@ -441,14 +486,16 @@ async def main() -> None:
 
         async def run(case: Case, variant: str) -> dict[str, Any]:
             result: dict[str, Any] = {"case": case.name, "variant": variant}
-            template, option = setups[variant]
+            template, option, classify_template = setups[variant]
             async with semaphore:
                 try:
                     drop: set[str] = set()
                     if option == "trim":
                         drop = set(case.covered_suggestions)
                     elif option == "classify":
-                        drop, seconds = await runner.classify(client, case)
+                        drop, seconds = await runner.classify(
+                            client, case, classify_template
+                        )
                         result |= {"dropped": sorted(drop), "classify_seconds": seconds}
                     messages = case.probe_messages(template, drop)
                     probe, provider = await runner.probe(client, messages)
