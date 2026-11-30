@@ -1071,7 +1071,7 @@ class AInterviewer:
 
             if answer == CustomToken.skip_question:
                 return
-            elif answer == CustomToken.no_answer:
+            elif answer is None:
                 await asyncio.sleep(2.5)
                 return
 
@@ -1113,8 +1113,9 @@ class AInterviewer:
 
         return message
 
-    async def ask_question(self, question: Question) -> str:
-        """Asks the user a question and returns the answer"""
+    async def ask_question(self, question: Question) -> str | None:
+        """Asks the user a question and returns the answer, or None for a
+        question that takes none."""
 
         question.main_question = fill_variables_in_message(
             text=question.main_question,
@@ -1184,7 +1185,7 @@ class AInterviewer:
         await self.emit_messages(*timed_events, event)
 
         if isinstance(question, Question) and question.can_answer is False:
-            return CustomToken.no_answer
+            return None
 
         answer = await self.receive_data(can_skip=question.can_skip)
 
@@ -1195,9 +1196,10 @@ class AInterviewer:
 
     async def ask_probe(
         self, question: Question, probe: str, suggested_probe: str | None = None
-    ):
-        """Ask `probe`; `suggested_probe` is the suggestion it was asked from,
-        under reword or strict, kept so it is not asked again."""
+    ) -> str:
+        """Asks the user `probe` and returns the answer. `suggested_probe` is
+        the suggestion it was asked from, under reword or strict, kept so it is
+        not asked again. Only a question that takes answers is probed."""
         message = await self.preprocess_message(probe)
         timed_messages = await self.due_timed_messages()
 
@@ -1221,9 +1223,6 @@ class AInterviewer:
         )
 
         await self.emit_messages(*timed_events, event)
-
-        if isinstance(question, Question) and question.can_answer is False:
-            return CustomToken.no_answer
 
         answer = await self.receive_data(can_skip=question.can_skip)
 
@@ -1670,8 +1669,7 @@ class AInterviewer:
                 # question
                 raise SkipQuestionException
 
-            if answer != CustomToken.no_answer:
-                self.start_security_check(question, section_description)
+            self.start_security_check(question, section_description)
 
     async def generate_probe(
         self,
