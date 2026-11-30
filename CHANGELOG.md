@@ -4,6 +4,36 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.10.0rc1] - 2026-11-30
+
+### Breaking Changes
+
+- (engine) IOProtocol, PersistenceProtocol, EmbeddingProtocol,
+the Outgoing* models and ReceivedData are removed, as is the embedder
+argument. process_history takes list[HistoryRecord].
+- (tokens) Drop restart_interview and no_answer from CustomToken
+- (agents) `ainterviewer.config` and `InterviewConfig` are removed.
+`Init` has no `config`, `AInterviewer` takes no `config`, the worker's
+`/schema` has no `interview_config` and `/validate` no longer takes `config`.
+Changed in place at schema version 1, as 0.8.0 is unreleased.
+
+### Features
+
+- (events) Add engine event contract and HistoryRecord
+- (engine) Run AInterviewer on an EngineHost [**breaking**]
+- (embedding) Derive chunks from HistoryRecords and emit sections live
+- (compat) Convert contract JSON between schema versions
+- (worker) Add the runtime server
+- (loggers) Choose the agent log destination with AINTERVIEWER_AGENTS_LOG
+
+### Internal
+
+- (worker) Build, smoke-test and publish worker images
+- (deps) Move polars and pyarrow to the analysis extra
+- (engine) Return None for a question that takes no answer
+- (tokens) Drop restart_interview and no_answer from CustomToken [**breaking**]
+- (agents) Move probing strategies into the probing agent's config [**breaking**]
+
 ## [0.9.3] - 2026-12-03
 
 ### Features
