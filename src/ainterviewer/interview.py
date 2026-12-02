@@ -358,6 +358,7 @@ class AInterviewer:
         main_question = self.interview_history.current_question_index
         sub_question = self.interview_history.current_probe_index
 
+        section_id, question_id = self.interview_guide.ids_at(section, main_question)
         self.db.insert_message(
             message_id=message_id,
             content=processed_text,
@@ -367,6 +368,8 @@ class AInterviewer:
             section=section,
             main_question=main_question,
             sub_question=sub_question,
+            section_id=section_id,
+            question_id=question_id,
             interview_id=self.interview_id,
             project_id=self.project_id,
         )
@@ -450,6 +453,18 @@ class AInterviewer:
         Synchronous, so that several messages stored one after another cannot
         be separated by a cancelled session: see `ask_question`.
         """
+        section, main_question, sub_question = (
+            (
+                self.interview_history.current_section_index,
+                self.interview_history.current_question_index,
+                self.interview_history.current_probe_index,
+            )
+            if with_interview_structure
+            else (None, None, None)
+        )
+        section_id, place_question_id = self.interview_guide.ids_at(
+            section, main_question
+        )
         message_id = self.db.insert_message(
             message_id=self.interview_history.current_message_id,
             content=text,
@@ -461,21 +476,15 @@ class AInterviewer:
             role=MessageRole.ASSISTANT,
             survey_item=survey_item,
             image=image,
-            section=(
-                self.interview_history.current_section_index
-                if with_interview_structure
-                else None
-            ),
-            main_question=(
-                self.interview_history.current_question_index
-                if with_interview_structure
-                else None
-            ),
-            sub_question=(
-                self.interview_history.current_probe_index
-                if with_interview_structure
-                else None
-            ),
+            section=section,
+            main_question=main_question,
+            sub_question=sub_question,
+            section_id=section_id,
+            # The question being asked, where the caller names it: the same
+            # id the client is sent. Otherwise whatever stands at the place.
+            question_id=(question_id or place_question_id)
+            if main_question is not None
+            else None,
             is_introduction=is_introduction,
             outro=outro,
             timed_message_id=timed_message_id,
@@ -861,6 +870,9 @@ class AInterviewer:
             else None,
         )
 
+        section_id, _ = self.interview_guide.ids_at(
+            self.interview_history.current_section_index, None
+        )
         self.db.insert_message(
             message_id=self.interview_history.current_message_id,
             content=content,
@@ -872,9 +884,11 @@ class AInterviewer:
             role=MessageRole.ASSISTANT,
             survey_item=survey_item,
             image=image,
-            section=(self.interview_history.current_section_index),
-            main_question=(self.interview_history.current_question_index),
-            sub_question=(self.interview_history.current_probe_index),
+            section=self.interview_history.current_section_index,
+            main_question=self.interview_history.current_question_index,
+            sub_question=self.interview_history.current_probe_index,
+            section_id=section_id,
+            question_id=question.id,
             is_introduction=False,
             interview_id=self.interview_id,
             project_id=self.project_id,

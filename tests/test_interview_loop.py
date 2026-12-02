@@ -924,3 +924,46 @@ async def test_an_image_goes_out_by_name_only():
     assert "data" not in image.model_dump()
     stored = [c.kwargs.get("image") for c in db.insert_message.call_args_list]
     assert [i.name for i in stored if i] == ["photo.png"]
+
+
+# ── Section and question ids ────────────────────────────────────────────────
+
+
+@pytest.mark.anyio
+async def test_every_row_stores_the_ids_of_the_question_at_its_place():
+    guide = _plain_guide(max_probes_n=0)
+    # The copy as a shuffle left it: the second question asked first.
+    guide.question_sections[0].questions.reverse()
+    section = guide.question_sections[0]
+    second, first = section.questions
+    respondent = Respondent({"First?": ["a"], "Second?": ["b"]})
+    db = MagicMock()
+    interviewer = _interviewer(guide, respondent, db=db)
+
+    await interviewer.handle_sections()
+
+    stored = [
+        (
+            call.kwargs["content"],
+            call.kwargs.get("section_id"),
+            call.kwargs.get("question_id"),
+        )
+        for call in db.insert_message.call_args_list
+        if call.kwargs.get("main_question") is not None
+    ]
+    assert stored == [
+        ("Second?", section.id, second.id),
+        ("b", section.id, second.id),
+        ("First?", section.id, first.id),
+        ("a", section.id, first.id),
+    ]
+
+
+def test_ids_at_are_none_off_the_guide():
+    guide = _plain_guide()
+    section = guide.question_sections[0]
+    assert guide.ids_at(0, 1) == (section.id, section.questions[1].id)
+    assert guide.ids_at(0, None) == (section.id, None)
+    assert guide.ids_at(0, 5) == (section.id, None)
+    assert guide.ids_at(3, 0) == (None, None)
+    assert guide.ids_at(None, None) == (None, None)

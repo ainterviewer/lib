@@ -150,6 +150,23 @@ class InterviewGuide(InterviewGuideBase[Question]):
 
         self.index_questions()
 
+    def ids_at(
+        self, section: int | None, main_question: int | None
+    ) -> tuple[UUID | None, UUID | None]:
+        """The ids of the section and question at a place in this guide, None
+        where there is none.
+
+        A place is only a position in this copy of the guide, which shuffling
+        reorders and a new version moves; the ids are what the place means in
+        every copy, and an interview stores them beside it.
+        """
+        if section is None or not 0 <= section < len(self.question_sections):
+            return None, None
+        here = self.question_sections[section]
+        if main_question is None or not 0 <= main_question < len(here.questions):
+            return here.id, None
+        return here.id, here.questions[main_question].id
+
     def prompt_json(self) -> str:
         """The guide as JSON for an LLM prompt: its framing, introduction, outro
         and sections, each section as `QuestionSection.prompt_json` shows it."""

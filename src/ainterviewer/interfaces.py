@@ -192,6 +192,13 @@ class PersistenceProtocol(Protocol):
         # On a probe asked from one of the question's suggested probes: that
         # suggestion, with its variables filled in.
         suggested_probe: str | None = None,
+        # The ids of the guide section and question `section` / `main_question`
+        # are a place of, in this interview's guide. The place is only a
+        # position in this interview's copy, which shuffling reorders and a new
+        # version of the guide moves; the ids are the same for every interview.
+        # A probe and its answer carry their main question's id.
+        section_id: UUID | None = None,
+        question_id: UUID | None = None,
     ) -> int: ...
 
     def insert_task(
