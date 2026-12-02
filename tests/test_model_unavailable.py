@@ -13,7 +13,12 @@ import httpx
 import pytest
 from any_llm import acompletion
 
-from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
+from ainterviewer.exceptions import (
+    ModelUnavailable,
+    StructuredOutputError,
+    UnavailableReason,
+)
+from ainterviewer.interview_guides.questions import QuestionBase
 from ainterviewer.lpm import clients
 from ainterviewer.lpm.clients import DEFAULT_RETRY_AFTER, model_unavailable
 from ainterviewer.lpm.types import Message, MessageRole
@@ -145,3 +150,54 @@ def test_other_failures_are_left_alone(monkeypatch, status):
 def test_errors_without_a_status_are_not_refusals():
     assert model_unavailable(TimeoutError("slow"), "m") is None
     assert model_unavailable(ValueError("bad"), "m") is None
+
+
+def _replying(finish_reason: str, content: str):
+    """A transport answering every request with one 200 completion."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "c",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "m",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": finish_reason,
+                        "message": {"role": "assistant", "content": content},
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 592,
+                    "completion_tokens": 117427,
+                    "total_tokens": 118019,
+                },
+            },
+        )
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.usefixtures("unified_exceptions")
+@pytest.mark.parametrize("finish_reason", ["length", "content_filter"])
+@pytest.mark.parametrize("model", ["gpt-oss-120b", "openrouter:openai/gpt-oss-120b"])
+def test_a_structured_reply_cut_short_is_a_bad_reply(monkeypatch, finish_reason, model):
+    """Not a provider failing: unified, any-llm files it under `ProviderError`,
+    which the backend used to wait out as a busy model and ask again."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    transport = _replying(finish_reason, '{"main_question": "How do you get to')
+
+    async def over_transport(**kwargs):
+        client_args = {
+            **(kwargs.pop("client_args", None) or {}),
+            "http_client": httpx.AsyncClient(transport=transport),
+        }
+        return await acompletion(**kwargs, client_args=client_args)
+
+    monkeypatch.setattr(clients, "acompletion", over_transport)
+
+    with pytest.raises(StructuredOutputError, match="no parsable output"):
+        asyncio.run(clients.chat(MESSAGES, model=model, response_format=QuestionBase))

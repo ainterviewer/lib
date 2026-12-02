@@ -6,6 +6,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast, overload
 
+import any_llm
+import openai
 import requests
 from any_llm import acompletion
 from any_llm.types.completion import ChatCompletion
@@ -273,14 +275,42 @@ def _error_detail(error: Exception) -> str:
     return str(error)
 
 
+#: What the SDKs raise when a structured reply stopped before it could be
+#: parsed: it hit the token ceiling, or a content filter. The OpenAI SDK raises
+#: its own from `parse`; any-llm raises its own when it parses the reply itself.
+_CUT_SHORT_ERRORS = (
+    openai.LengthFinishReasonError,
+    openai.ContentFilterFinishReasonError,
+    any_llm.LengthFinishReasonError,
+    any_llm.ContentFilterFinishReasonError,
+)
+
+
+def cut_short(error: Exception, model: str) -> StructuredOutputError | None:
+    """`error` as a `StructuredOutputError`, when it is a structured reply the
+    model stopped before it parsed; None for anything else.
+
+    It is a reply that went wrong, not a provider failing. any-llm's unified
+    errors file it under `ProviderError`, its catch-all, which reads as an
+    outage worth waiting out -- and with a fixed seed the next try is liable
+    to run away the same way.
+    """
+    if not any(isinstance(source, _CUT_SHORT_ERRORS) for source in _sources(error)):
+        return None
+    return StructuredOutputError(f"{model} returned no parsable output: {error}")
+
+
 async def _completion(**kwargs: Any) -> ChatCompletion:
-    """`acompletion`, with a provider that cannot serve raised as such."""
+    """`acompletion`, with a provider that cannot serve raised as such, and a
+    structured reply cut short as `StructuredOutputError`."""
     try:
         # `chat` never streams, so this is never the chunk iterator.
         return cast(ChatCompletion, await acompletion(**kwargs))
     except Exception as error:
         if (unavailable := model_unavailable(error, kwargs["model"])) is not None:
             raise unavailable from error
+        if (unparsed := cut_short(error, kwargs["model"])) is not None:
+            raise unparsed from error
         raise
 
 
