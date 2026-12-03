@@ -4,6 +4,16 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.9.2] - 2026-12-03
+
+### Performance
+
+- (conditions) Evaluate classification conditions at once
+
+### Internal
+
+- (interview) Store each message's section and question id
+
 ## [0.9.1] - 2026-12-02
 
 ### Bug Fixes
