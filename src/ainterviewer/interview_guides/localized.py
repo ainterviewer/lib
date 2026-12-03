@@ -55,6 +55,7 @@ from ainterviewer.interview_guides.survey_items import (
     CheckboxItem,
     DateItem,
     DatetimeItem,
+    EntryBounds,
     GridRow,
     LikertGridItem,
     LikertItem,
@@ -190,14 +191,9 @@ class LocalizedLikertItem(SurveyItemBase):
     ui: Literal["radio", "slider"] = "radio"
 
 
-class LocalizedRankingItem(SurveyItemBase):
+class LocalizedRankingItem(EntryBounds, SurveyItemBase):
     type: Literal["ranking"] = "ranking"
     options: list[LocalizedOption]
-    top_n: int | None = Field(
-        None,
-        ge=1,
-        description="Rank only the first this many options; unset, rank all.",
-    )
     shuffle_options: bool = Field(
         False,
         description="Show the options in a random order, drawn once per interview.",

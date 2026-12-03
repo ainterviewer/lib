@@ -319,29 +319,23 @@ def _json_list(answer: str) -> list | None:
     return data if isinstance(data, list) else None
 
 
-class ListItem(SurveyItemBase):
-    """Several answers of the respondent's own, given together as one answer:
-    "name the apps you use daily".
-
-    `min_entries` and `max_entries` bound how many; set them equal for a fixed
-    number of entries. The answer is a JSON array of the entries, in the order
-    given, blanks left out (`encode_answer`), read back with `parse_answer` --
-    or as text a person or model can read with `describe_answer`.
-    """
-
-    type: Literal["list"] = "list"
+class EntryBounds(BaseModel):
+    """How many entries an answer holds: a list's own entries, a ranking's
+    ranked options. Each item says what an unset bound means (its `fewest`
+    and, where it has one, `most`)."""
 
     min_entries: int | None = Field(
         None,
         ge=1,
-        description="The fewest entries the answer may hold; unset, one when "
-        "the item is required.",
+        description="The fewest entries the answer may hold; unset, the item's "
+        "default (a list: one when required; a ranking: as many as its most).",
     )
     max_entries: int | None = Field(
         None,
         ge=1,
-        description="The most entries the answer may hold; unset, no limit. "
-        "Equal to `min_entries`, the respondent fills a fixed number.",
+        description="The most entries the answer may hold; unset, the item's "
+        "default (a list: no limit; a ranking: every option). Equal to "
+        "`min_entries`, the respondent gives a fixed number.",
     )
 
     @model_validator(mode="after")
@@ -354,9 +348,23 @@ class ListItem(SurveyItemBase):
             raise ValueError("min_entries must not exceed max_entries")
         return self
 
+
+class ListItem(EntryBounds, SurveyItemBase):
+    """Several answers of the respondent's own, given together as one answer:
+    "name the apps you use daily".
+
+    `min_entries` and `max_entries` bound how many; set them equal for a fixed
+    number of entries. The answer is a JSON array of the entries, in the order
+    given, blanks left out (`encode_answer`), read back with `parse_answer` --
+    or as text a person or model can read with `describe_answer`.
+    """
+
+    type: Literal["list"] = "list"
+
     @property
     def fewest(self) -> int:
-        """The fewest entries a submitted answer holds."""
+        """The fewest entries a submitted answer holds: `min_entries`, else
+        one when the item is required."""
         return self.min_entries or (1 if self.required else 0)
 
     @validate_strict
@@ -394,37 +402,40 @@ class ListItem(SurveyItemBase):
         return super().generated_answer(answer)
 
 
-class RankingItem(ShuffleableOptions):
+class RankingItem(EntryBounds, ShuffleableOptions):
     """The options put in order of preference, answered as one answer.
 
-    With `top_n` set, only that many are ranked: the answer is the respondent's
-    first `top_n` choices, and the rest are left unranked. The answer is a JSON
-    array of the ranked options' texts, first choice first (`encode_answer`),
-    read back with `parse_answer`, as positions in `options` with
-    `ranked_positions` (which is how one choice counts as one across
-    languages), or as text with `describe_answer`.
+    The respondent picks options into the ranking one by one, none ranked to
+    begin with, and ranks between `fewest` and `most` of them (`min_entries`
+    and `max_entries`, an entry being a ranked option); the rest are left
+    unranked. The answer is a JSON array of the ranked options' texts, first
+    choice first (`encode_answer`), read back with `parse_answer`, as
+    positions in `options` with `ranked_positions` (which is how one choice
+    counts as one across languages), or as text with `describe_answer`.
     """
 
     type: Literal["ranking"] = "ranking"
 
-    top_n: int | None = Field(
-        None,
-        ge=1,
-        description="Rank only the first this many options; unset, rank all.",
-    )
+    @property
+    def most(self) -> int:
+        """The most options an answer ranks: `max_entries`, else every
+        option. A bound beyond the options ranks them all."""
+        if self.max_entries is None:
+            return len(self.options)
+        return min(self.max_entries, len(self.options))
 
     @property
-    def ranked_count(self) -> int:
-        """How many options an answer ranks. A `top_n` beyond the options
-        ranks them all."""
-        if self.top_n is None:
-            return len(self.options)
-        return min(self.top_n, len(self.options))
+    def fewest(self) -> int:
+        """The fewest options an answer ranks: `min_entries`, else as many as
+        it may, and never more than there are."""
+        if self.min_entries is None:
+            return self.most
+        return min(self.min_entries, self.most)
 
     @validate_strict
     def validate_answer(self, answer: list[str]):
         return (
-            len(answer) == self.ranked_count
+            _within(len(answer), self.fewest, self.most)
             and len(set(answer)) == len(answer)
             and all(option in self.options for option in answer)
         )
@@ -468,7 +479,7 @@ class RankingItem(ShuffleableOptions):
         """A generated ranking, a repeated option kept only where it first
         appears."""
         if isinstance(answer, list):
-            return self.encode_answer(list(dict.fromkeys(answer))[: self.ranked_count])
+            return self.encode_answer(list(dict.fromkeys(answer))[: self.most])
         return super().generated_answer(answer)
 
 
@@ -628,7 +639,8 @@ def create_survey_answer_model(survey_item: SurveyItem) -> SurveyAnswer:
 
         case RankingItem():
             field_type = list[Literal[tuple(survey_item.options)]]  # ty:ignore[invalid-type-form]
-            kwargs["min_length"] = kwargs["max_length"] = survey_item.ranked_count
+            kwargs["min_length"] = survey_item.fewest
+            kwargs["max_length"] = survey_item.most
             kwargs["description"] = (
                 "The options in order of preference, first choice first, "
                 "each at most once."

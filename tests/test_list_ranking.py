@@ -128,19 +128,42 @@ def _ranking(**kwargs) -> RankingItem:
     return RankingItem(options=list(OPTIONS), **kwargs)
 
 
-@pytest.mark.parametrize(("top_n", "count"), [(None, 4), (2, 2), (9, 4)])
-def test_ranking_ranks_all_or_the_top_n(top_n, count):
-    assert _ranking(top_n=top_n).ranked_count == count
+def test_ranking_bounds_must_be_in_order():
+    _ranking(min_entries=2, max_entries=2)
+    with pytest.raises(ValueError, match="min_entries"):
+        _ranking(min_entries=3, max_entries=2)
+    with pytest.raises(ValueError):
+        _ranking(max_entries=0)
+    with pytest.raises(ValueError, match="min_entries"):
+        LocalizedRankingItem(options=[], min_entries=3, max_entries=2)
 
 
-def test_ranking_validate_answer_needs_distinct_known_options_of_the_right_count():
-    item = _ranking(top_n=2)
+@pytest.mark.parametrize(
+    ("bounds", "fewest", "most"),
+    [
+        ({}, 4, 4),
+        ({"max_entries": 2}, 2, 2),
+        ({"max_entries": 9}, 4, 4),
+        ({"min_entries": 1}, 1, 4),
+        ({"min_entries": 1, "max_entries": 3}, 1, 3),
+        ({"min_entries": 6}, 4, 4),
+    ],
+)
+def test_ranking_ranks_between_its_bounds_within_the_options(bounds, fewest, most):
+    item = _ranking(**bounds)
+    assert (item.fewest, item.most) == (fewest, most)
+
+
+def test_ranking_validate_answer_needs_distinct_known_options_within_the_bounds():
+    item = _ranking(min_entries=2, max_entries=3)
     assert item.validate_answer(["Brand", "Price"])
+    assert item.validate_answer(["Brand", "Price", "Quality"])
     assert not item.validate_answer(["Brand"])
     assert not item.validate_answer(["Brand", "Brand"])
     assert not item.validate_answer(["Brand", "Colour"])
-    assert not item.validate_answer(["Brand", "Price", "Quality"])
+    assert not item.validate_answer(list(OPTIONS))
     assert _ranking().validate_answer(list(reversed(OPTIONS)))
+    assert not _ranking().validate_answer(["Brand", "Price"])
 
 
 # ── Ranking: the answer ──────────────────────────────────────────────────────
@@ -177,7 +200,7 @@ def test_ranking_describe_answer_reads_as_numbered_lines():
 
 
 def test_ranking_generated_answer_ranks_each_option_once():
-    item = _ranking(top_n=2)
+    item = _ranking(max_entries=2)
     model = create_survey_answer_model(item)
     assert "first choice first" in json.dumps(model.model_json_schema())
     response = model.model_validate({"answer": ["Quality", "Quality"]})
@@ -186,6 +209,15 @@ def test_ranking_generated_answer_ranks_each_option_once():
         model.model_validate({"answer": ["Quality", "Colour"]})
     with pytest.raises(ValueError):
         model.model_validate({"answer": ["Quality"]})
+
+
+def test_ranking_generated_answer_takes_any_count_within_the_bounds():
+    model = create_survey_answer_model(_ranking(min_entries=1, max_entries=2))
+    assert model.model_validate({"answer": ["Quality"]}).answer == ["Quality"]
+    with pytest.raises(ValueError):
+        model.model_validate({"answer": []})
+    with pytest.raises(ValueError):
+        model.model_validate({"answer": ["Quality", "Price", "Brand"]})
 
 
 # ── The guide ────────────────────────────────────────────────────────────────
@@ -223,14 +255,15 @@ def _localized(item) -> LocalizedInterviewGuide:
 
 
 def test_ranking_options_take_text_per_language_and_keep_settings():
-    guide = _localized(_ranking(top_n=2, shuffle_options=True))
+    guide = _localized(_ranking(min_entries=1, max_entries=2, shuffle_options=True))
     local = guide.question_sections[0].questions[0].survey_item
     assert isinstance(local, LocalizedRankingItem)
-    assert local.top_n == 2
+    assert (local.min_entries, local.max_entries) == (1, 2)
     rendered = guide.render("DA").question_sections[0].questions[0].survey_item
     assert isinstance(rendered, RankingItem)
     assert rendered.options[0] == "Price (DA)"
-    assert rendered.top_n == 2 and rendered.shuffle_options
+    assert (rendered.min_entries, rendered.max_entries) == (1, 2)
+    assert rendered.shuffle_options
 
 
 def test_untranslated_ranking_options_are_reported_missing():
