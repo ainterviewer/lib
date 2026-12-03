@@ -3,7 +3,6 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Any, NoReturn, Self
 from uuid import UUID
@@ -96,6 +95,7 @@ from ainterviewer.types import (
     MessageRole,
     MessageType,
 )
+from ainterviewer.utils import all_at_once
 
 logger = logging.getLogger(__name__)
 
@@ -104,18 +104,6 @@ def _normalized(text: str) -> str:
     """Text compared for being the same probe: case, surrounding whitespace
     and trailing punctuation aside."""
     return text.strip().rstrip("?!.").strip().casefold()
-
-
-async def _together[A, B](first: Awaitable[A], second: Awaitable[B]) -> tuple[A, B]:
-    """Await both at once. Should one fail, the other is cancelled rather
-    than left running with nobody to read what it returns."""
-    tasks = asyncio.ensure_future(first), asyncio.ensure_future(second)
-    try:
-        return await asyncio.gather(*tasks)
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        raise
 
 
 class AInterviewer:
@@ -1347,12 +1335,20 @@ class AInterviewer:
         take the strongest action among those that fire (`strongest_action`).
 
         All are evaluated, even once one has fired, so each evaluation is
-        written down and the result does not depend on their order.
+        written down and the result does not depend on their order. They are
+        evaluated at once: a classification condition is a model call, and
+        those checked before a question keep the respondent waiting for it.
         """
+        verdicts = await all_at_once(
+            *(
+                self.evaluate_condition(condition, carrier=carrier)
+                for condition in conditions
+            )
+        )
         fired = [
             condition.action
-            for condition in conditions
-            if await self.evaluate_condition(condition, carrier=carrier)
+            for condition, verdict in zip(conditions, verdicts, strict=True)
+            if verdict
         ]
 
         if (action := strongest_action(fired)) is not None:
@@ -1607,7 +1603,7 @@ class AInterviewer:
             # by side, they cost one round trip before it instead of up to
             # three. Should probing stop, the suggestions were judged (and
             # logged) for nothing.
-            go_on, open_probes = await _together(
+            go_on, open_probes = await all_at_once(
                 self.can_probe(question, section_description),
                 self.unanswered_suggestions(question, transcript),
             )
@@ -1845,7 +1841,7 @@ class AInterviewer:
         if not question.check_if_exhausted:
             return not await self.contains_refusal()
 
-        refused, exhausted = await _together(
+        refused, exhausted = await all_at_once(
             self.contains_refusal(),
             self.has_main_question_been_exhausted(question, section_description),
         )

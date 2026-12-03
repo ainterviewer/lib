@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import operator
 from collections.abc import Iterable
 from typing import Literal, NoReturn, Protocol, assert_never
@@ -17,6 +16,7 @@ from ainterviewer.exceptions import (
 from ainterviewer.interview_guides.references import QuestionIndex
 from ainterviewer.interview_guides.survey_items import CHECKBOX_SEPARATOR
 from ainterviewer.interview_guides.types import ConditionAction, ConditionTrigger
+from ainterviewer.utils import all_at_once
 
 # The answer a condition block reads: text, or the values of a checkbox
 # answer (see `split_checkbox_answer`).
@@ -189,6 +189,21 @@ def combine(left: bool | None, operator: Literal["AND", "OR"], right: bool | Non
             return False
 
 
+def _operators(
+    parts: list[ConditionBlock] | list[ConditionEvaluation], what: str
+) -> list[Literal["AND", "OR"]]:
+    """The operators joining `parts`, checked before any is evaluated, so a
+    malformed condition costs no classifier call."""
+    operators = []
+    for part in parts[:-1]:
+        if part.combine_next is None:
+            raise ValueError(
+                f"Must specify a combine_next value when there are more {what}"
+            )
+        operators.append(part.combine_next)
+    return operators
+
+
 class ConditionEvaluator:
     """Evaluates conditions, optionally using a classifier for non-deterministic evaluation."""
 
@@ -203,6 +218,9 @@ class ConditionEvaluator:
         A context of None is a question without an answer, which makes its
         block unknown (see `combine`). The result is None when the unknowns
         leave it undecided; the action only fires on True.
+
+        The blocks are evaluated at once, as each may be a classifier call,
+        and then combined left to right.
         """
         blocks = condition.blocks
 
@@ -214,15 +232,17 @@ class ConditionEvaluator:
                 f"Number of contexts ({len(contexts)}) must match number of blocks ({len(blocks)})"
             )
 
-        result = await self.evaluate_block(contexts[0], blocks[0])
+        operators = _operators(blocks, "blocks")
 
-        for i in range(len(blocks) - 1):
-            next_result = await self.evaluate_block(contexts[i + 1], blocks[i + 1])
+        results = await all_at_once(
+            *(
+                self.evaluate_block(context, block)
+                for context, block in zip(contexts, blocks, strict=True)
+            )
+        )
 
-            if (combine_next := blocks[i].combine_next) is None:
-                raise ValueError(
-                    "Must specify a combine_next value when there are more blocks"
-                )
+        result = results[0]
+        for combine_next, next_result in zip(operators, results[1:], strict=True):
             result = combine(result, combine_next, next_result)
 
         return result
@@ -266,25 +286,20 @@ class ConditionEvaluator:
                 "A classifier is required to evaluate classification conditions"
             )
 
-        results = await asyncio.gather(
-            *(
-                self.classifier.classify(context, str(ev.trigger_value))
-                for ev in evaluations
-            )
+        operators = _operators(evaluations, "evaluations")
+
+        classifier = self.classifier
+        results = await all_at_once(
+            *(classifier.classify(context, str(ev.trigger_value)) for ev in evaluations)
         )
 
         result = results[0]
-
-        for i in range(len(evaluations) - 1):
-            match evaluations[i].combine_next:
-                case "AND":
-                    result = result and results[i + 1]
-                case "OR":
-                    result = result or results[i + 1]
-                case None:
-                    raise ValueError(
-                        "Must specify a combine_next value when there are more evaluations"
-                    )
+        for combine_next, next_result in zip(operators, results[1:], strict=True):
+            result = (
+                result and next_result
+                if combine_next == "AND"
+                else result or next_result
+            )
 
         return result
 

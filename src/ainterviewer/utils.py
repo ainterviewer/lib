@@ -1,8 +1,11 @@
+import asyncio
 import base64
 import re
+from collections.abc import Awaitable
 from datetime import datetime
 from functools import cache
 from pathlib import Path
+from typing import Any, overload
 
 from ainterviewer.constants import LANGUAGES
 from ainterviewer.exceptions import LanguageNotSupportedError
@@ -52,6 +55,29 @@ def dict2xml(
         xml = "\t" + xml.replace("\n", "\n\t")
 
     return xml
+
+
+@overload
+async def all_at_once[A, B](
+    first: Awaitable[A], second: Awaitable[B], /
+) -> tuple[A, B]: ...
+@overload
+async def all_at_once[T](*awaitables: Awaitable[T]) -> tuple[T, ...]: ...
+async def all_at_once(*awaitables: Awaitable[Any]) -> tuple[Any, ...]:
+    """Await all at once, the results in the order given. Should one fail,
+    the rest are cancelled rather than left running with nobody to read what
+    they return.
+
+    The error comes out as it was raised. A `TaskGroup` would wrap it in an
+    `ExceptionGroup`, and then an `except ModelUnavailable` further up -- the
+    backend's, which tells the respondent to wait -- would miss it."""
+    tasks = [asyncio.ensure_future(awaitable) for awaitable in awaitables]
+    try:
+        return tuple(await asyncio.gather(*tasks))
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        raise
 
 
 def now() -> datetime:
