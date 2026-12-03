@@ -4,6 +4,12 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.9.3] - 2026-12-03
+
+### Features
+
+- (survey) Rank between a fewest and a most number of options
+
 ## [0.9.2] - 2026-12-03
 
 ### Performance
