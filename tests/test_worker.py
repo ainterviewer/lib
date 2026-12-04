@@ -244,6 +244,57 @@ def test_prepare_refuses_what_validate_would(client):
     assert response.json()["detail"][0]["path"] == "guide.question_sections.0.future"
 
 
+def test_prepare_starts_part_way_before_shuffling(client):
+    first = Question(main_question="first", shuffle=True)
+    later = [Question(main_question=f"q{i}", shuffle=True) for i in range(4)]
+    guide = InterviewGuide(
+        introduction="Welcome!",
+        question_sections=[
+            QuestionSection(description="s", questions=[first, *later], shuffle=True)
+        ],
+    ).model_dump(mode="json")
+    start = later[0]
+
+    for _ in range(10):
+        prepared = client.post(
+            "/prepare", json={"guide": guide, "start_question_id": str(start.id)}
+        ).json()
+
+        questions = prepared["guide"]["question_sections"][0]["questions"]
+        # Cut where the guide was written, then pinned first through the shuffle.
+        assert questions[0]["id"] == str(start.id)
+        assert "first" not in [q["main_question"] for q in questions]
+        assert prepared["guide"]["introduction"] == ""
+        assert prepared["start_question_id"] == str(start.id)
+
+
+def test_prepare_names_a_start_point_off_the_guide(client):
+    guide = make_guide().model_dump(mode="json")
+
+    response = client.post(
+        "/prepare", json={"guide": guide, "start_section_id": str(uuid.uuid4())}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["path"] == "start_section_id"
+
+
+def test_prepare_reduces_to_one_probe_per_question(client):
+    guide = InterviewGuide(
+        question_sections=[
+            QuestionSection(
+                description="s", questions=[Question(main_question="q", max_probes_n=4)]
+            )
+        ]
+    ).model_dump(mode="json")
+
+    prepared = client.post("/prepare", json={"guide": guide, "reduce": True}).json()
+
+    (question,) = prepared["guide"]["question_sections"][0]["questions"]
+    assert question["max_probes_n"] == 1
+    assert prepared["start_question_id"] is None
+
+
 def test_chunks_are_derived_as_the_engine_derives_them(client):
     guide = make_guide()
     history = [

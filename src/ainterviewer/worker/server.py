@@ -9,6 +9,7 @@ import logging
 import os
 import re
 from typing import Any
+from uuid import UUID
 
 from any_llm.exceptions import (
     AnyLLMError,
@@ -33,6 +34,7 @@ from ainterviewer.exceptions import ModelUnavailable, UnexpectedInput
 from ainterviewer.interview import AInterviewer
 from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.interview_guides.history import HistoryRecord
+from ainterviewer.interview_guides.start import StartPointError, start_guide_at
 from ainterviewer.types import LanguageCode
 from ainterviewer.worker.host import ProtocolError, WebsocketHost
 from ainterviewer.worker.validation import Problem, check, validate_payload
@@ -97,6 +99,21 @@ class Validation(BaseModel):
     problems: list[Problem]
 
 
+class PrepareRequest(BaseModel):
+    guide: dict[str, Any]
+    # Where a test from the editor starts: a section or a question, not both.
+    start_section_id: UUID | None = None
+    start_question_id: UUID | None = None
+    # One probe per question, for a simulation answering from fixed answers.
+    reduce: bool = False
+
+
+class Prepared(BaseModel):
+    guide: dict[str, Any]
+    # The question a guide cut down to a start point now starts at.
+    start_question_id: UUID | None = None
+
+
 class ChunksRequest(BaseModel):
     guide: InterviewGuide
     history: list[HistoryRecord]
@@ -140,17 +157,46 @@ def validate(payload: dict[str, Any]) -> Validation:
 
 
 @app.post("/prepare")
-def prepare(payload: dict[str, Any]) -> dict[str, Any]:
-    """One interview's own guide: `guide`, shuffled by this version's rules."""
-    if problems := check(InterviewGuide, payload.get("guide"), "guide"):
+def prepare(request: PrepareRequest) -> Prepared:
+    """One interview's own guide, made from `guide` by this version's rules:
+    cut down to a start point, if the request names one, then shuffled, then
+    reduced to one probe per question, if asked."""
+    if problems := check(InterviewGuide, request.guide, "guide"):
         raise HTTPException(
             status_code=422, detail=[problem.model_dump() for problem in problems]
         )
 
-    guide = InterviewGuide.model_validate(payload["guide"])
+    guide = InterviewGuide.model_validate(request.guide)
+
+    start_question_id = None
+    if request.start_section_id is not None or request.start_question_id is not None:
+        try:
+            # Before shuffling: a start point means "from here on" in the
+            # order the guide was written.
+            start_question_id = start_guide_at(
+                guide,
+                section_id=request.start_section_id,
+                question_id=request.start_question_id,
+            )
+        except StartPointError as error:
+            path = (
+                "start_question_id"
+                if request.start_question_id is not None
+                else "start_section_id"
+            )
+            raise HTTPException(
+                status_code=422,
+                detail=[Problem(path=path, message=str(error)).model_dump()],
+            )
+
     guide.shuffle()
 
-    return {"guide": guide.model_dump(mode="json")}
+    if request.reduce:
+        guide.reduce()
+
+    return Prepared(
+        guide=guide.model_dump(mode="json"), start_question_id=start_question_id
+    )
 
 
 @app.post("/chunks")
