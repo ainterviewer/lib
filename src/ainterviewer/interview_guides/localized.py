@@ -70,6 +70,7 @@ from ainterviewer.interview_guides.survey_items import (
 )
 from ainterviewer.interview_guides.types import (
     ConditionAction,
+    ConditionEnding,
     ConditionTrigger,
     ProbeSteering,
     ProbingContext,
@@ -107,6 +108,8 @@ class _Merge:
         self.report: list[str] = []
         # Question id -> its choice item's options, for condition triggers.
         self.options: dict[UUID, list[LocalizedOption]] = {}
+        # Condition id -> its end message in each language.
+        self.end_messages: dict[UUID, dict[str, str | None]] = {}
 
     def text(self, values: Mapping[str, str | None]) -> LocalizedText | None:
         """Gather one leaf across languages. None if the structure language
@@ -492,9 +495,14 @@ class _ConditionOption(NamedTuple):
 
 
 class LocalizedCondition(BaseModel):
+    """`Condition` with its end message per language. See `Condition` for the
+    fields."""
+
     id: UUID = Field(default_factory=uuid4)
     blocks: list[LocalizedConditionBlock]
     action: ConditionAction
+    ending: ConditionEnding = ConditionEnding.OUTRO
+    end_message: LocalizedText | None = None
 
     def render(
         self, options: Mapping[UUID, _ConditionOption], languages: Sequence[str]
@@ -527,6 +535,8 @@ class LocalizedCondition(BaseModel):
         return Condition(
             id=self.id,
             action=self.action,
+            ending=self.ending,
+            end_message=_pick_optional(self.end_message, languages),
             blocks=[
                 ConditionBlock(
                     **block.model_dump(exclude={"evaluation"}),
@@ -587,6 +597,8 @@ class LocalizedCondition(BaseModel):
         return cls(
             id=condition.id,
             action=condition.action,
+            ending=condition.ending,
+            end_message=merge.text(merge.end_messages.get(condition.id, {})),
             blocks=[
                 LocalizedConditionBlock(
                     **block.model_dump(exclude={"evaluation"}),
@@ -701,6 +713,9 @@ class LocalizedQuestion(BaseModel):
                 yield f"{where}.image.primer", self.image.primer
             yield f"{where}.image.description", self.image.description
             yield f"{where}.image.alt", self.image.alt
+        for n, condition in enumerate(self.conditions):
+            if condition.end_message is not None:
+                yield f"{where}.conditions[{n}].end_message", condition.end_message
 
     @classmethod
     def from_rendered(
@@ -732,6 +747,13 @@ class LocalizedQuestion(BaseModel):
         )
         if isinstance(question.survey_item, _LOCALIZED_CHOICES):
             merge.options[question.id] = question.survey_item.options
+        # Conditions are converted later from the structure language's; their
+        # only text is gathered now, matched across languages by id.
+        for language, rendered in questions.items():
+            for condition in rendered.conditions:
+                merge.end_messages.setdefault(condition.id, {})[language] = (
+                    condition.end_message
+                )
         return question
 
 
@@ -875,7 +897,6 @@ class LocalizedInterviewGuide(BaseModel):
     introduction: LocalizedText = Field(default_factory=dict)
     question_sections: list[LocalizedQuestionSection] = Field(default_factory=list)
     outro: LocalizedText | None = None
-    alt_outro: LocalizedText | None = None
     extra_variables: list[str] = Field(default_factory=list)
     timed_messages: list[LocalizedTimedMessage] | None = None
     ai_generated_sections: int = 0
@@ -979,6 +1000,30 @@ class LocalizedInterviewGuide(BaseModel):
             if not any(text.strip() for text in question.main_question.values())
         ]
 
+    def missing_end_message_errors(self) -> list[GuideError]:
+        """End-interview conditions set to end with a message they have no
+        text for, in any language.
+
+        Checked before publishing, not on save: a draft is saved while the
+        message is still being written. Names questions as
+        `empty_question_errors` does.
+        """
+        return [
+            GuideError(
+                message=f"A condition on question {n_section + 1}.{n_question + 1} "
+                "ends the interview with a message it does not have.",
+                fix="Write the message, or end with the outro or nothing instead.",
+                question_id=question.id,
+                field="conditions",
+            )
+            for n_section, section in enumerate(self.question_sections)
+            for n_question, question in enumerate(section.questions)
+            for condition in question.conditions
+            if condition.action == ConditionAction.END_INTERVIEW
+            and condition.ending == ConditionEnding.MESSAGE
+            and not any(text.strip() for text in (condition.end_message or {}).values())
+        ]
+
     def _options_by_question(self) -> dict[UUID, list[LocalizedOption]]:
         return {
             question.id: question.survey_item.options
@@ -996,8 +1041,6 @@ class LocalizedInterviewGuide(BaseModel):
             yield from section.texts(f"question_sections[{n}]")
         if self.outro is not None:
             yield "outro", self.outro
-        if self.alt_outro is not None:
-            yield "alt_outro", self.alt_outro
         for n, message in enumerate(self.timed_messages or []):
             yield f"timed_messages[{n}].message", message.message
 
@@ -1037,7 +1080,6 @@ class LocalizedInterviewGuide(BaseModel):
                 section.render(options, languages) for section in self.question_sections
             ],
             outro=_pick_optional(self.outro, languages),
-            alt_outro=_pick_optional(self.alt_outro, languages),
             extra_variables=self.extra_variables,
             timed_messages=None
             if self.timed_messages is None
@@ -1126,9 +1168,6 @@ class LocalizedInterviewGuide(BaseModel):
             question_sections=sections,
             outro=merge.text(
                 {language: _message_text(g.outro) for language, g in guides.items()},
-            ),
-            alt_outro=merge.text(
-                {language: g.alt_outro for language, g in guides.items()}
             ),
             extra_variables=extra_variables,
             timed_messages=None

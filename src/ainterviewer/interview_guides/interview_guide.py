@@ -46,11 +46,6 @@ class InterviewGuideBase[Q: QuestionBase](BaseModel):
         None,
         description="An outro message for the interview. Displayed to the interviewee as the last message they will see. They will not be able to answer this message, so it must not ask them anything.",
     )
-    # TODO: Should this kind of message instead be specified in the condition?
-    alt_outro: SkipJsonSchema[str | None] = Field(
-        None,
-        description="Used if a condition results in an EndInterview, eg. from missing consent. Displayed to the interviewee as the last message they will see. They will not be able to answer this message.",
-    )
     extra_variables: list[str] = Field(
         default_factory=list,
         description=(
@@ -85,8 +80,6 @@ class InterviewGuideBase[Q: QuestionBase](BaseModel):
             outro.message if isinstance(outro, InterviewMessage) else outro,
         )
 
-        check("alt_outro", self.alt_outro)
-
         for tm in getattr(self, "timed_messages", None) or []:
             check(f"timed_messages[time={tm.time}]", tm.message)
 
@@ -96,6 +89,14 @@ class InterviewGuideBase[Q: QuestionBase](BaseModel):
                     f"question_sections[{s_idx}].questions[{q_idx}].main_question",
                     question.main_question,
                 )
+                # A generated guide's questions carry no conditions.
+                conditions = getattr(question, "conditions", None) or []
+                for c_idx, condition in enumerate(conditions):
+                    check(
+                        f"question_sections[{s_idx}].questions[{q_idx}]"
+                        f".conditions[{c_idx}].end_message",
+                        condition.end_message,
+                    )
 
         if errors:
             raise ValueError(

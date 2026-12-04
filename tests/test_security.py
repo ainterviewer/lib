@@ -35,6 +35,7 @@ from ainterviewer.interview_guides import InterviewGuide, Question
 from ainterviewer.interview_guides.history import HistoryMessage, HistoryRecord, Turn
 from ainterviewer.interview_guides.types import (
     ConditionAction,
+    ConditionEnding,
     SecurityAction,
     SecurityIntervention,
     SecurityOverride,
@@ -681,7 +682,7 @@ class TestInterviewSecurity:
     async def test_end_interview_replaces_outros(self):
         harness = Harness(
             assessments=[{"self_harm": 0.9}],
-            guide_kwargs={"alt_outro": "Alternative outro", "outro": "Outro"},
+            guide_kwargs={"outro": "Outro"},
         )
         harness.interviewer.interview_guide.introduction = ""
 
@@ -691,7 +692,6 @@ class TestInterviewSecurity:
         sent = [text for text, _ in harness.sent]
         # The intervention is the last thing the respondent reads.
         assert sent[:1] == [action_text]
-        assert "Alternative outro" not in sent
         assert "Outro" not in sent
         assert harness.interviewer.ended_by_security_check
 
@@ -878,7 +878,7 @@ class TestResumeAtIntervention:
 
     @pytest.mark.anyio
     async def test_resumed_end_skips_outros(self):
-        harness = Harness(guide_kwargs={"alt_outro": "Alternative outro"})
+        harness = Harness(guide_kwargs={"outro": "Outro"})
 
         await harness.interviewer.interview(
             interview_history=_stored_history(
@@ -887,7 +887,7 @@ class TestResumeAtIntervention:
         )
 
         sent = [text for text, _ in harness.sent]
-        assert "Alternative outro" not in sent
+        assert "Outro" not in sent
         assert harness.interviewer.interview_history.is_finished
 
     @pytest.mark.anyio
@@ -947,7 +947,7 @@ class TestEndReason:
         harness.interviewer.interview_guide.introduction = ""
 
         async def end_interview():
-            raise EndInterviewCondition
+            raise EndInterviewCondition(ConditionEnding.OUTRO)
 
         harness.patch("handle_sections", end_interview)
 

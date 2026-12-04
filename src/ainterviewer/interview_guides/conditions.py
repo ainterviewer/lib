@@ -15,7 +15,11 @@ from ainterviewer.exceptions import (
 )
 from ainterviewer.interview_guides.references import QuestionIndex
 from ainterviewer.interview_guides.survey_items import CHECKBOX_SEPARATOR
-from ainterviewer.interview_guides.types import ConditionAction, ConditionTrigger
+from ainterviewer.interview_guides.types import (
+    ConditionAction,
+    ConditionEnding,
+    ConditionTrigger,
+)
 from ainterviewer.utils import all_at_once
 
 # The answer a condition block reads: text, or the values of a checkbox
@@ -58,7 +62,7 @@ def raise_condition(action: ConditionAction) -> NoReturn:
         case ConditionAction.SKIP_SECTION:
             raise SkipSectionCondition
         case ConditionAction.END_INTERVIEW:
-            raise EndInterviewCondition
+            raise EndInterviewCondition(ConditionEnding.OUTRO)
         case _:
             assert_never(action)
 
@@ -84,6 +88,21 @@ class Condition(BaseModel):
     )
     blocks: list[ConditionBlock]
     action: ConditionAction
+    ending: ConditionEnding = Field(
+        default=ConditionEnding.OUTRO,
+        description="What the respondent is shown last when this condition ends the interview: the guide's outro, nothing, or `end_message`. Read only when `action` is end_interview.",
+    )
+    end_message: str | None = Field(
+        default=None,
+        description="The message shown last when this condition ends the interview with `ending` message. May use the guide's variables.",
+    )
+
+    def ended(self) -> EndInterviewCondition:
+        """The end of the interview this condition brings about."""
+        return EndInterviewCondition(
+            self.ending,
+            self.end_message if self.ending == ConditionEnding.MESSAGE else None,
+        )
 
 
 class ConditionBlock(BaseModel):

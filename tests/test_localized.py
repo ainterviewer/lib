@@ -239,7 +239,6 @@ class TestFromRenderedNeverInvents:
     def test_optional_text_left_unset_stays_unset(self):
         source = LocalizedInterviewGuide.from_rendered({"EN": EN}, structure="EN")
         assert source.question_sections[0].questions[0].description is None
-        assert source.alt_outro is None
 
 
 class TestRender:

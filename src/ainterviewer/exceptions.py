@@ -1,4 +1,8 @@
 from enum import StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ainterviewer.interview_guides.types import ConditionEnding
 
 
 class ConditionalException(Exception):
@@ -18,7 +22,14 @@ class SkipSectionCondition(ConditionalException):
 
 
 class EndInterviewCondition(ConditionalException):
-    pass
+    """A condition ended the interview. `ending` says what the respondent is
+    shown last (`ConditionEnding`), and `message` is the condition's own when
+    that is a message."""
+
+    def __init__(self, ending: "ConditionEnding", message: str | None = None):
+        super().__init__(ending)
+        self.ending = ending
+        self.message = message
 
 
 type InterviewControlCondition = type[

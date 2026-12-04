@@ -90,6 +90,7 @@ from ainterviewer.interview_guides.survey_items import (
 )
 from ainterviewer.interview_guides.types import (
     ConditionAction,
+    ConditionEnding,
     ConditionTrigger,
     ProbingContext,
     SecurityAction,
@@ -585,6 +586,8 @@ class AInterviewer:
             await self.handle_intro(intro)
 
         end_reason = InterviewEndReason.FINISHED
+        # Whether the guide's outro closes the interview, unless a message has.
+        with_outro = True
         try:
             if interview_history:
                 # Inside the try, as resuming may act on a security intervention.
@@ -597,54 +600,33 @@ class AInterviewer:
             await self.emit_messages(
                 *self.timed_message_events(await self.due_timed_messages())
             )
-        except EndInterviewCondition:
+        except EndInterviewCondition as ended:
             end_reason = (
                 InterviewEndReason.SECURITY
                 if self.ended_by_security_check
                 else InterviewEndReason.CONDITION
             )
-            # Raised by a condition that ends the interview, i.e. missing
-            # consent
+            # Raised by a condition that ends the interview, e.g. missing
+            # consent, or by the security check.
             await self._emit_section()
 
-            # TODO:
-            # - Make more fine-grained an configurable.
-            if not self.ended_by_security_check and (
-                outro := self.interview_guide.alt_outro
-            ):
-                message = await self.preprocess_message(outro)
-                self.interview_history.outro = HistoryMessage(message=message)
-                await self.send_data(
-                    message,
-                    with_interview_structure=False,
-                    can_answer=False,
-                    outro=True,
-                )
+            match ended.ending:
+                # The security check ends with its intervention, too.
+                case ConditionEnding.NONE:
+                    with_outro = False
+                case ConditionEnding.MESSAGE if ended.message:
+                    await self.send_outro(ended.message)
+                case _:
+                    pass
 
         if (
-            self.interview_history.outro is None
-            and not self.ended_by_security_check
+            with_outro
+            and self.interview_history.outro is None
             and (outro := self.interview_guide.outro)
         ):
-            if isinstance(outro, InterviewMessage):
-                outro = outro.message
-
-            outro = fill_variables_in_message(
-                text=outro,
-                referable_values=self.referable_values,
-            )
-
-            message = await self.preprocess_message(outro)
-
-            self.interview_history.outro = HistoryMessage(message=message)
-
             await asyncio.sleep(2)
-
-            await self.send_data(
-                message,
-                with_interview_structure=False,
-                can_answer=False,
-                outro=True,
+            await self.send_outro(
+                outro.message if isinstance(outro, InterviewMessage) else outro
             )
 
         await self.send_progress(None, finished=True)
@@ -662,6 +644,20 @@ class AInterviewer:
         )
 
         await self.host.emit(InterviewEnded(reason=end_reason))
+
+    async def send_outro(self, text: str) -> None:
+        """Close the interview with `text`, its variables filled in: the last
+        message, which takes no answer."""
+        message = await self.preprocess_message(
+            fill_variables_in_message(text=text, referable_values=self.referable_values)
+        )
+        self.interview_history.outro = HistoryMessage(message=message)
+        await self.send_data(
+            message,
+            with_interview_structure=False,
+            can_answer=False,
+            outro=True,
+        )
 
     async def process_history(self, interview_history: list[HistoryRecord]):
         # FIXME:
@@ -1373,12 +1369,16 @@ class AInterviewer:
             )
         )
         fired = [
-            condition.action
+            condition
             for condition, verdict in zip(conditions, verdicts, strict=True)
             if verdict
         ]
 
-        if (action := strongest_action(fired)) is not None:
+        action = strongest_action(condition.action for condition in fired)
+        if action == ConditionAction.END_INTERVIEW:
+            # Ended as the first of them to end it, in the question's order.
+            raise next(c for c in fired if c.action == action).ended()
+        if action is not None:
             raise_condition(action)
 
     async def evaluate_condition(
@@ -1557,6 +1557,8 @@ class AInterviewer:
     def apply_security_action(self, action: SecurityAction) -> NoReturn:
         if action == ConditionAction.END_INTERVIEW:
             self.ended_by_security_check = True
+            # The intervention the respondent was shown is the last word.
+            raise EndInterviewCondition(ConditionEnding.NONE)
 
         raise_condition(action)
 

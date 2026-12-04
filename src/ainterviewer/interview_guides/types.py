@@ -16,6 +16,19 @@ class ConditionAction(StrEnum):
     SKIP_PROBES = "skip_probes"
 
 
+class ConditionEnding(StrEnum):
+    """What the respondent is shown last when an end-interview condition ends
+    the interview."""
+
+    # The guide's outro, as at the end of any interview.
+    OUTRO = "outro"
+    # Nothing: the interview stops.
+    NONE = "none"
+    # The condition's own `end_message`, e.g. for someone screened out, whom
+    # the outro's thanks for taking part would not fit.
+    MESSAGE = "message"
+
+
 # A security assessment only happens once an answer has been given, so the
 # question can no longer be skipped -- skipping its remaining probes is the same
 # thing.
