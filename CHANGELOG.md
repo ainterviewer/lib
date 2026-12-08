@@ -4,6 +4,16 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.9.4] - 2026-12-08
+
+### Features
+
+- (survey) Let a choice item name its "Other" option
+
+### Internal
+
+- (survey) Let each survey item say which options an answer chose
+
 ## [0.9.3] - 2026-12-03
 
 ### Features
