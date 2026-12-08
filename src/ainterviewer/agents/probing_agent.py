@@ -173,9 +173,9 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         messages = self.messages + [
             Message(role=MessageRole.USER, content=probing_prompt)
         ]
-        self.logger.info(f"Generating probe: {messages}")
+        self.logger.debug("Generating probe: %s", messages)
         probe = strip_leading_filler(await self.chat_api(messages), self._language)
-        self.logger.info(f"Probe generated: {probe}")
+        self.logger.debug("Probe generated: %s", probe)
         return probe
 
     async def generate_suggested_probe(
@@ -208,7 +208,7 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         )
         messages = self.messages + [Message(role=MessageRole.USER, content=prompt)]
 
-        self.logger.info(f"Generating {steering} suggested probe: {messages}")
+        self.logger.debug("Generating %s suggested probe: %s", steering, messages)
 
         error: Exception | None = None
         for _ in range(SUGGESTED_PROBE_ATTEMPTS):
@@ -230,7 +230,7 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
                     question=strip_leading_filler(choice["question"], self._language),
                 )
 
-            self.logger.info(f"Suggested probe generated: {probe}")
+            self.logger.debug("Suggested probe generated: %s", probe)
             return probe
 
         assert error is not None
@@ -267,9 +267,9 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         messages = self.messages + [
             Message(role=MessageRole.USER, content=probing_prompt)
         ]
-        self.logger.info(f"Generating specialized probe ({strategy_name})")
+        self.logger.debug("Generating specialized probe (%s)", strategy_name)
         question = strip_leading_filler(await self.chat_api(messages), self._language)
-        self.logger.info(f"Specialized probe ({strategy_name}): {question}")
+        self.logger.debug("Specialized probe (%s): %s", strategy_name, question)
         return {"strategy": strategy_name, "question": question}
 
     async def generate_master_to_one_probe(
@@ -300,9 +300,9 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         messages = self.messages + [
             Message(role=MessageRole.USER, content=probing_prompt)
         ]
-        self.logger.info("Master selecting probe strategy")
+        self.logger.debug("Master selecting probe strategy")
         selection = await self.chat_api(messages, response_format=DiceProbesSingle)
-        self.logger.info(f"Master selected strategy: {selection.probing_type}")
+        self.logger.debug("Master selected strategy: %s", selection.probing_type)
 
         # Step 2: Selected specialized agent generates the probe
         result = await self._generate_specialized_probe(
@@ -334,7 +334,9 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         if strategy_names is None:
             strategy_names = set(DiceStrategy)
 
-        self.logger.info(f"Ensemble generating probes for strategies: {strategy_names}")
+        self.logger.debug(
+            "Ensemble generating probes for strategies: %s", strategy_names
+        )
         candidate_probes = await asyncio.gather(
             *(
                 self._generate_specialized_probe(
@@ -365,13 +367,13 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
             Message(role=MessageRole.USER, content=master_prompt)
         ]
 
-        self.logger.info(
-            f"Master selecting best from {len(candidate_probes)} candidates"
+        self.logger.debug(
+            "Master selecting best from %d candidates", len(candidate_probes)
         )
 
         probe = strip_leading_filler(await self.chat_api(messages), self._language)
 
-        self.logger.info(f"Master selected probe: {probe}")
+        self.logger.debug("Master selected probe: %s", probe)
 
         return probe
 
@@ -404,10 +406,10 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         messages = self.messages + [
             Message(role=MessageRole.USER, content=selection_prompt)
         ]
-        self.logger.info("Master selecting ensemble strategies")
+        self.logger.debug("Master selecting ensemble strategies")
         selection = await self.chat_api(messages, response_format=DiceProbesMultiple)
         selected_strategies = selection.probing_types
-        self.logger.info(f"Master selected strategies: {selected_strategies}")
+        self.logger.debug("Master selected strategies: %s", selected_strategies)
 
         # Steps 2 & 3: Delegate to ensemble_to_master with the selected subset
         return await self.generate_ensemble_to_master_probe(

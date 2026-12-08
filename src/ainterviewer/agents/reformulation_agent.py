@@ -52,12 +52,12 @@ class ReformulationAgent(BaseAgent[ReformulationAgentPrompts]):
             {"role": MessageRole.USER, "content": reformulation_prompt}
         ]
 
-        self.logger.info(f"Reformulating question: {reformulation_prompt}")
+        self.logger.debug("Reformulating question: %s", reformulation_prompt)
 
         reformulated_question = strip_leading_filler(
             await self.chat_api(messages), self._language
         )
 
-        self.logger.info(f"Reformulated question: {reformulated_question}")
+        self.logger.debug("Reformulated question: %s", reformulated_question)
 
         return reformulated_question

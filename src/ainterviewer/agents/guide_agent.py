@@ -39,9 +39,9 @@ class GuideAgent(BaseAgent[GuideAgentPrompts]):
         messages: list[Message] = self.messages + [
             {"role": MessageRole.USER, "content": probing_prompt}
         ]
-        self.logger.info(f"Generating main question: {messages}")
+        self.logger.debug("Generating main question: %s", messages)
         base = await self.chat_api(messages, response_format=QuestionBase)
-        self.logger.info(f"Main question generated: {base}")
+        self.logger.debug("Main question generated: %s", base)
 
         question = Question.model_validate(base.model_dump())
 
@@ -66,11 +66,11 @@ class GuideAgent(BaseAgent[GuideAgentPrompts]):
         messages: list[Message] = self.messages + [
             {"role": MessageRole.USER, "content": probing_prompt}
         ]
-        self.logger.info(f"Generating main question: {messages}")
+        self.logger.debug("Generating main question: %s", messages)
         template = await self.chat_api(
             messages, response_format=QuestionSectionTemplate
         )
-        self.logger.info(f"Main question generated: {template}")
+        self.logger.debug("Main question generated: %s", template)
 
         question_section = QuestionSection[Question].model_validate(
             template.model_dump()

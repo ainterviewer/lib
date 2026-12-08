@@ -1,3 +1,4 @@
+import logging
 from abc import ABC
 from typing import Any, TypeVar, overload
 
@@ -5,7 +6,6 @@ from jinja2 import BaseLoader
 from pydantic import BaseModel
 
 from ainterviewer.agents.prompts import BasePrompts, get_agent_prompts
-from ainterviewer.loggers import get_logger
 from ainterviewer.lpm.clients import chat
 from ainterviewer.lpm.types import Message
 from ainterviewer.types import LanguageCode
@@ -40,8 +40,10 @@ class BaseAgent[PromptT: "BasePrompts"](ABC):
         self.chat_kwargs = chat_kwargs if chat_kwargs else {}
         self.model = model
         self._language = language
-        self.logger = get_logger(agent=self.__class__.__name__, language=language)
-        self.logger.info("Agent initialized")
+        # Prompts and replies carry respondents' answers, so agents log them
+        # at debug only, and the library configures no handler: whether
+        # they are written anywhere is the application's decision.
+        self.logger = logging.getLogger(type(self).__module__)
 
     @property
     def language(self):

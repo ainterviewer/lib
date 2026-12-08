@@ -91,7 +91,7 @@ class ClassificationAgent(BaseAgent[ClassificationAgentPrompts]):
             classification_examples,
         )
 
-        self.logger.info("classifying text", context=message)
+        self.logger.debug("classifying text: %s", message)
 
         messages: list[Message] = self.messages + [
             {"role": MessageRole.USER, "content": message}
@@ -101,7 +101,7 @@ class ClassificationAgent(BaseAgent[ClassificationAgentPrompts]):
             messages, response_format=BinaryClassificationModel
         )
 
-        self.logger.info("classification response", context=response)
+        self.logger.debug("classification response: %s", response)
 
         return response.classification
 
@@ -117,7 +117,7 @@ class ClassificationAgent(BaseAgent[ClassificationAgentPrompts]):
             transcript, main_question, suggestions
         )
 
-        self.logger.info("classifying answered suggestions", context=message)
+        self.logger.debug("classifying answered suggestions: %s", message)
 
         messages: list[Message] = self.messages + [
             {"role": MessageRole.USER, "content": message}
@@ -127,7 +127,7 @@ class ClassificationAgent(BaseAgent[ClassificationAgentPrompts]):
             messages, response_format=AnsweredSuggestionsModel
         )
 
-        self.logger.info("answered suggestions response", context=response)
+        self.logger.debug("answered suggestions response: %s", response)
 
         numbers = set(response.answered)
         return [
@@ -170,14 +170,14 @@ class ClassificationAgent(BaseAgent[ClassificationAgentPrompts]):
     async def _judge[M: BaseModel](
         self, what: str, message: str, response_format: type[M]
     ) -> M:
-        self.logger.info(f"classifying {what}", context=message)
+        self.logger.debug("classifying %s: %s", what, message)
 
         messages: list[Message] = self.messages + [
             {"role": MessageRole.USER, "content": message}
         ]
         response = await self.chat_api(messages, response_format=response_format)
 
-        self.logger.info(f"{what} response", context=response)
+        self.logger.debug("%s response: %s", what, response)
 
         return response
 
