@@ -9,9 +9,13 @@ from ainterviewer.interview_guides.survey_items import (
     CheckboxItem,
     DateItem,
     DatetimeItem,
+    GridRow,
+    LikertGridItem,
     LikertItem,
+    ListItem,
     NumberItem,
     RadioItem,
+    RankingItem,
     SliderItem,
     SurveyItem,
     SurveyItemBase,
@@ -499,3 +503,67 @@ class TestSplitCheckboxAnswer:
         options = ["Yes, often", "No", "Maybe, later"]
         chosen = ["Maybe, later", "Yes, often"]
         assert split_checkbox_answer(CHECKBOX_SEPARATOR.join(chosen), options) == chosen
+
+
+# ── chosen_options ───────────────────────────────────────────────────────────
+
+
+class TestChosenOptions:
+    def test_a_single_choice_comes_back_in_the_items_wording(self):
+        item = RadioItem(options=["Yes, often", "No"])
+        assert item.chosen_options("  yes,  OFTEN ") == ["Yes, often"]
+        assert LikertItem(options=["Agree", "Disagree"]).chosen_options("agree") == [
+            "Agree"
+        ]
+
+    def test_a_write_in_is_kept_as_written(self):
+        item = RadioItem(options=["Yes", "No"], with_other=True)
+        assert item.chosen_options("Sometimes") == ["Sometimes"]
+
+    def test_a_checkbox_answer_gives_its_options_then_the_write_in(self):
+        item = CheckboxItem(options=["Email", "Chat, voice"], with_other=True)
+        assert item.chosen_options("email, Chat,  voice, red, green") == [
+            "Email",
+            "Chat, voice",
+            "red, green",
+        ]
+
+    def test_a_ranking_and_a_list_keep_their_order(self):
+        ranking = RankingItem(options=["Price", "Quality", "Service"])
+        assert ranking.chosen_options(ranking.encode_answer(["Quality", "Price"])) == [
+            "Quality",
+            "Price",
+        ]
+        entries = ListItem()
+        assert entries.chosen_options(entries.encode_answer(["b", "a"])) == ["b", "a"]
+
+    @pytest.mark.parametrize(
+        "item",
+        [
+            RadioItem(options=["Yes", "No"]),
+            CheckboxItem(options=["a", "b"]),
+            LikertItem(options=["Agree", "Disagree"]),
+            RankingItem(options=["a", "b"]),
+            ListItem(),
+        ],
+    )
+    @pytest.mark.parametrize("answer", ["", "   ", "<|noanswer|>", "<|skipquestion|>"])
+    def test_a_blank_answer_or_a_control_token_chooses_nothing(self, item, answer):
+        assert item.chosen_options(answer) == []
+
+    @pytest.mark.parametrize(
+        "item, answer",
+        [
+            (SliderItem(min=0, max=10), "7"),
+            (NumberItem(), "42"),
+            (DateItem(), "2026-12-08"),
+            (
+                LikertGridItem(
+                    options=["Agree", "Disagree"], rows=[GridRow(text="Tea")]
+                ),
+                "{}",
+            ),
+        ],
+    )
+    def test_items_answered_by_value_choose_no_options(self, item, answer):
+        assert item.chosen_options(answer) == []

@@ -16,6 +16,8 @@ from pydantic import (
     validate_call,
 )
 
+from ainterviewer.lpm.types import CustomToken
+
 #: What a checkbox selection is joined with when it is submitted as one answer.
 CHECKBOX_SEPARATOR = ", "
 
@@ -40,6 +42,19 @@ class SurveyItemBase(BaseModel):
         as is."""
         return answer
 
+    def chosen_options(self, answer: str) -> list[str]:
+        """What the respondent chose, from the answer as stored.
+
+        Options come back in the item's own wording, however the answer
+        spelled them (case and spacing aside), and in order for a ranking or
+        a list. A choice that is no option is what the respondent wrote under
+        "Other", kept as written. Empty for an item answered by value (a
+        slider, a date), for a grid (a rating per row: `describe_answer`),
+        and for an answer that chose nothing: blank, or a control token such
+        as a declined question.
+        """
+        return []
+
     def generated_answer(self, answer: Any) -> str:
         """The stored answer for the `answer` field of a
         `create_survey_answer_model` response."""
@@ -51,6 +66,26 @@ class SurveyItemBase(BaseModel):
 
 
 validate_strict = validate_call(config=ConfigDict(strict=True))
+
+
+def _chooses_nothing(answer: str) -> bool:
+    text = answer.strip()
+    return not text or text in CustomToken
+
+
+def _in_own_wording(values: Sequence[str], options: Sequence[str]) -> list[str]:
+    """`values` with each that spells an option given as the option is
+    written; first spelling wins, as in analysis."""
+    wording: dict[str, str] = {}
+    for option in options:
+        wording.setdefault(_normalize_option(option), option)
+    return [wording.get(_normalize_option(value), value) for value in values]
+
+
+def _single_choice(answer: str, options: Sequence[str]) -> list[str]:
+    if _chooses_nothing(answer):
+        return []
+    return _in_own_wording([answer.strip()], options)
 
 
 class ShuffleableOptions(SurveyItemBase):
@@ -117,6 +152,9 @@ class RadioItem(ShuffleableOptions):
 
         return answer in self.options
 
+    def chosen_options(self, answer: str) -> list[str]:
+        return _single_choice(answer, self.options)
+
 
 class CheckboxItem(ShuffleableOptions):
     type: Literal["checkbox"] = "checkbox"
@@ -134,6 +172,15 @@ class CheckboxItem(ShuffleableOptions):
         if isinstance(answer, list):
             return CHECKBOX_SEPARATOR.join(answer)
         return super().generated_answer(answer)
+
+    def chosen_options(self, answer: str) -> list[str]:
+        """The options chosen, then what was written under "Other" as one
+        value, last (`split_checkbox_answer`)."""
+        if _chooses_nothing(answer):
+            return []
+        return _in_own_wording(
+            split_checkbox_answer(answer, self.options), self.options
+        )
 
 
 def _normalize_option(value: str) -> str:
@@ -185,6 +232,9 @@ class LikertItem(SurveyItemBase):
     @validate_strict
     def validate_answer(self, answer: str):
         return answer in self.options
+
+    def chosen_options(self, answer: str) -> list[str]:
+        return _single_choice(answer, self.options)
 
 
 class GridRow(BaseModel):
@@ -387,6 +437,11 @@ class ListItem(EntryBounds, SurveyItemBase):
         data = _json_list(answer) or []
         return [entry for entry in data if isinstance(entry, str)]
 
+    def chosen_options(self, answer: str) -> list[str]:
+        """The entries, in order: a list has no options, so every one is
+        the respondent's own."""
+        return self.parse_answer(answer)
+
     def describe_answer(self, answer: str) -> str:
         """The answer as one "- entry" line per entry, for transcripts and
         models. Text that is not a list answer (a control token) is returned
@@ -466,6 +521,10 @@ class RankingItem(EntryBounds, ShuffleableOptions):
         first choice first."""
         position = {option: n for n, option in enumerate(self.options)}
         return [position[option] for option in self.parse_answer(answer)]
+
+    def chosen_options(self, answer: str) -> list[str]:
+        """The ranked options, first choice first."""
+        return self.parse_answer(answer)
 
     def describe_answer(self, answer: str) -> str:
         """The answer as "1. option" lines, for transcripts and models. Text
