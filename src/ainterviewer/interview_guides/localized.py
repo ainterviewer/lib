@@ -52,6 +52,7 @@ from ainterviewer.interview_guides.questions import Question
 from ainterviewer.interview_guides.references import Reference
 from ainterviewer.interview_guides.sections import GeneratedQuestions, QuestionSection
 from ainterviewer.interview_guides.survey_items import (
+    OTHER_LABEL_DESCRIPTION,
     CheckboxItem,
     DateItem,
     DatetimeItem,
@@ -169,6 +170,7 @@ class LocalizedRadioItem(SurveyItemBase):
     type: Literal["radio"] = "radio"
     options: list[LocalizedOption]
     with_other: bool = False
+    other_label: LocalizedText | None = Field(None, description=OTHER_LABEL_DESCRIPTION)
     shuffle_options: bool = Field(
         False,
         description="Show the options in a random order, drawn once per interview.",
@@ -179,6 +181,7 @@ class LocalizedCheckboxItem(SurveyItemBase):
     type: Literal["checkbox"] = "checkbox"
     options: list[LocalizedOption]
     with_other: bool = False
+    other_label: LocalizedText | None = Field(None, description=OTHER_LABEL_DESCRIPTION)
     shuffle_options: bool = Field(
         False,
         description="Show the options in a random order, drawn once per interview.",
@@ -298,15 +301,16 @@ def _render_survey_item(
             | LocalizedLikertItem()
             | LocalizedRankingItem()
         ):
-            return _OPTION_ITEMS[type(item)].model_validate(
-                {
-                    **item.model_dump(exclude={"options"}),
-                    "options": [
-                        _pick_localized_text(option.text, languages)
-                        for option in item.options
-                    ],
-                }
-            )
+            rendered = {
+                **item.model_dump(exclude={"options"}),
+                "options": [
+                    _pick_localized_text(option.text, languages)
+                    for option in item.options
+                ],
+            }
+            if isinstance(item, LocalizedRadioItem | LocalizedCheckboxItem):
+                rendered["other_label"] = _pick_optional(item.other_label, languages)
+            return _OPTION_ITEMS[type(item)].model_validate(rendered)
         case LocalizedLikertGridItem():
             return LikertGridItem(
                 **item.model_dump(exclude={"type", "options", "rows"}),
@@ -355,14 +359,19 @@ def _merge_survey_item(
 
     match base:
         case RadioItem() | CheckboxItem() | LikertItem() | RankingItem():
-            return _LOCALIZED_OPTION_ITEMS[type(base)].model_validate(
-                {
-                    # The order drawn for one interview is not part of the
-                    # guide.
-                    **base.model_dump(exclude={"options", "option_order"}),
-                    "options": _merge_options(same, merge, where),
-                }
-            )
+            merged = {
+                # The order drawn for one interview is not part of the guide.
+                **base.model_dump(exclude={"options", "option_order"}),
+                "options": _merge_options(same, merge, where),
+            }
+            if isinstance(base, RadioItem | CheckboxItem):
+                merged["other_label"] = merge.text(
+                    {
+                        language: getattr(item, "other_label", None)
+                        for language, item in same.items()
+                    }
+                )
+            return _LOCALIZED_OPTION_ITEMS[type(base)].model_validate(merged)
         case LikertGridItem():
             return _merge_grid(base, same, merge, where)
         case SliderItem():
@@ -686,6 +695,16 @@ class LocalizedQuestion(BaseModel):
             ):
                 for n, option in enumerate(self.survey_item.options):
                     yield f"{where}.survey_item.options[{n}]", option.text
+                if (
+                    isinstance(
+                        self.survey_item, LocalizedRadioItem | LocalizedCheckboxItem
+                    )
+                    and self.survey_item.other_label is not None
+                ):
+                    yield (
+                        f"{where}.survey_item.other_label",
+                        self.survey_item.other_label,
+                    )
             case LocalizedLikertGridItem():
                 for n, option in enumerate(self.survey_item.options):
                     yield f"{where}.survey_item.options[{n}]", option.text

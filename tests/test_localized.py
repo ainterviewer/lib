@@ -286,6 +286,55 @@ class TestRender:
         )
 
 
+class TestOtherLabel:
+    """A choice item's own name for "Other" is text like any other: one per
+    language, rendered into the language asked for."""
+
+    @staticmethod
+    def _guides(item: type[RadioItem | CheckboxItem], en: str | None, da: str | None):
+        def guide(language: str, label: str | None) -> InterviewGuide:
+            guide = (EN if language == "EN" else DA).model_copy(deep=True)
+            radio = guide.question_sections[0].questions[0]
+            assert isinstance(radio.survey_item, RadioItem)
+            radio.survey_item = item(
+                options=radio.survey_item.options, with_other=True, other_label=label
+            )
+            return guide
+
+        return {"EN": guide("EN", en), "DA": guide("DA", da)}
+
+    @pytest.mark.parametrize("item", [RadioItem, CheckboxItem])
+    def test_renders_each_language(self, item):
+        guides = self._guides(item, "Something else", "Noget andet")
+        source = LocalizedInterviewGuide.from_rendered(guides, structure="EN")
+
+        assert _dump(source.render("EN")) == _dump(guides["EN"])
+        assert _dump(source.render("DA")) == _dump(guides["DA"])
+
+    def test_untranslated_label_is_missing(self):
+        source = LocalizedInterviewGuide.from_rendered(
+            self._guides(RadioItem, "Something else", None), structure="EN"
+        )
+
+        assert source.missing("DA") == [
+            "question_sections[0].questions[0].survey_item.other_label"
+        ]
+        assert source.missing("EN") == []
+
+    def test_unset_label_stays_unset(self):
+        source = LocalizedInterviewGuide.from_rendered(
+            self._guides(RadioItem, None, None), structure="EN"
+        )
+
+        item = source.question_sections[0].questions[0].survey_item
+        assert isinstance(item, LocalizedRadioItem)
+        assert item.other_label is None
+        assert source.missing("DA") == []
+        rendered = source.render("DA").question_sections[0].questions[0].survey_item
+        assert isinstance(rendered, RadioItem)
+        assert rendered.other_label is None
+
+
 class TestValidation:
     def _with_condition(self, option_id) -> dict:
         radio = LocalizedQuestion(

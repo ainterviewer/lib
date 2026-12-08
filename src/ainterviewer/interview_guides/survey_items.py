@@ -137,6 +137,12 @@ class ShuffleableOptions(SurveyItemBase):
         return [self.options[n] for n in self.option_order]
 
 
+OTHER_LABEL_DESCRIPTION = (
+    'What the "Other" option is called, when `with_other` is on. Unset, it is '
+    'the word for "Other" in the respondent\'s language.'
+)
+
+
 # TODO:
 # Let options be a keyword of {label: value} pairs
 # Make labels and values referable in the next question
@@ -144,6 +150,7 @@ class RadioItem(ShuffleableOptions):
     type: Literal["radio"] = "radio"
 
     with_other: bool = False
+    other_label: str | None = Field(None, description=OTHER_LABEL_DESCRIPTION)
 
     @validate_strict
     def validate_answer(self, answer: str):
@@ -160,6 +167,7 @@ class CheckboxItem(ShuffleableOptions):
     type: Literal["checkbox"] = "checkbox"
 
     with_other: bool = False
+    other_label: str | None = Field(None, description=OTHER_LABEL_DESCRIPTION)
 
     @validate_strict
     def validate_answer(self, answer: list[str]):
