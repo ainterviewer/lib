@@ -20,6 +20,10 @@ class InterviewConfig(BaseModel):
         False,
         description="Allows the respondents to record their answers as audio messages which are transcribed before send as answers to the AInterviewer.",
     )
+    block_paste: bool = Field(
+        False,
+        description="Stops respondents from pasting or dropping text into their answers, and turns off the browser's autocomplete there.",
+    )
 
     probing_strategy: set[ProbingStrategy] = Field(
         default_factory=lambda: {ProbingStrategy.STANDARD}
