@@ -5,11 +5,13 @@ import logging
 import pytest
 
 from ainterviewer.logs import (
+    FORMAT,
     AccessLogMiddleware,
     DropUvicornWebSocketLines,
     UTCFormatter,
     configure_logging,
     format_duration,
+    log_columns,
 )
 
 
@@ -256,19 +258,59 @@ def test_colors_mark_level_and_name_but_keep_the_columns():
     assert (record.levelname, record.name) == ("WARNING", "app.db.crud")
 
 
-def test_colors_mark_an_access_lines_status_and_slow_duration():
-    formatter = UTCFormatter("%(message)s", use_colors=True)
-    record = _record(
-        name="access",
-        msg="%d %s %-7s %s %s",
-        args=(503, format_duration(6090), "GET", "/x", "1.2.3.4"),
-        status=503,
-        duration_ms=6090,
+def _columns(caplog, *args, **kwargs):
+    caplog.set_level(logging.INFO, logger="columns")
+    log_columns(logging.getLogger("columns"), *args, **kwargs)
+    return caplog.records[-1]
+
+
+def test_colors_mark_a_lines_status_and_slow_duration(caplog):
+    record = _columns(caplog, 503, 6090, "GET", "/x 1.2.3.4")
+
+    assert UTCFormatter("%(message)s", use_colors=True).format(record) == (
+        "\033[1;31m503\033[0m \033[1;31m 6.09s\033[0m GET      /x 1.2.3.4"
     )
 
-    assert formatter.format(record) == (
-        "\033[1;31m503\033[0m \033[1;31m 6.09s\033[0m GET     /x 1.2.3.4"
+
+def test_a_browsers_close_without_a_code_is_no_alarm(caplog):
+    record = _columns(
+        caplog, 101, 2000, "WS", "/ws/ai 1.2.3.4", slow=None, close_code=1005
     )
+
+    assert (
+        UTCFormatter("%(message)s", use_colors=True)
+        .format(record)
+        .endswith("\033[2mclosed 1005\033[0m")
+    )
+
+
+def test_lines_without_a_status_keep_the_columns(caplog):
+    plain = UTCFormatter(FORMAT.replace("%(asctime)s ", ""))
+    access = plain.format(_columns(caplog, 200, 26, "GET", "/api/me 1.2.3.4"))
+    turn = plain.format(
+        _columns(
+            caplog, None, 3150, "question", "interview c4d653ff", slow=(5000, 15000)
+        )
+    )
+
+    # The duration ends, and the kind starts, in the same column.
+    assert access.index("26ms") + len("26ms") == turn.index("3.15s") + len("3.15s")
+    assert access.index("GET") == turn.index("question")
+    assert turn.split() == [
+        "INFO",
+        "columns",
+        "3.15s",
+        "question",
+        "interview",
+        "c4d653ff",
+    ]
+
+
+def test_short_logger_names_line_up():
+    plain = UTCFormatter(FORMAT.replace("%(asctime)s ", ""))
+
+    assert plain.format(_record(name="turn")) == "INFO     turn     hi"
+    assert plain.format(_record(name="uvicorn")) == "INFO     uvicorn  hi"
 
 
 def test_interview_text_stays_out_of_the_logs_at_debug(caplog):

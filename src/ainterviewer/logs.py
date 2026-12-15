@@ -5,9 +5,13 @@ so it reads the same in `docker logs`, `journalctl -o cat`, a dev terminal
 or an issue it was pasted into:
 
     2026-12-15T14:03:12.481Z INFO     app.db.crud  Created interview 42
-    2026-12-15T14:03:12.502Z INFO     access  200   12ms GET     /api/me 77.66.97.47
-    2026-12-15T14:03:13.020Z INFO     access  101      - WS      /ws/ai 77.66.97.47
-    2026-12-15T14:38:25.311Z INFO     access  101 35m12s WS      /ws/ai 77.66.97.47 closed 1001
+    2026-12-15T14:03:12.502Z INFO     access   200   12ms GET      /api/me 77.66.97.47
+    2026-12-15T14:03:13.020Z INFO     access   101      - WS       /ws/ai 77.66.97.47
+    2026-12-15T14:38:25.311Z INFO     access   101 35m12s WS       /ws/ai 77.66.97.47 closed 1001
+
+Logger names are padded to seven columns, so the short ones (`access`,
+`uvicorn`, an app's `turn`) start their messages in the same column, and
+`log_columns` lines up status, duration and kind beneath one another.
 
 In a terminal (a dev server, not `docker logs` or journald) the level,
 logger name and a request's status and duration are colored, unless
@@ -31,13 +35,15 @@ from collections.abc import Awaitable, Callable, Iterable, MutableMapping
 from typing import Any
 from urllib.parse import quote
 
-__all__ = ["AccessLogMiddleware", "configure_logging"]
+__all__ = ["AccessLogMiddleware", "configure_logging", "format_duration", "log_columns"]
 
-FORMAT = "%(asctime)s %(levelname)-8s %(name)s  %(message)s"
+NAME_WIDTH = 7
+FORMAT = f"%(asctime)s %(levelname)-8s %(name)-{NAME_WIDTH}s  %(message)s"
 
 # Libraries that log every request at INFO: an app's own LLM and HTTP calls
 # would otherwise outnumber the lines worth reading.
-QUIET = ("httpx", "httpcore", "watchfiles")
+# httpx2 is the client the Anthropic SDK moved to.
+QUIET = ("httpx", "httpx2", "httpcore", "watchfiles")
 
 
 RESET = "\033[0m"
@@ -101,10 +107,9 @@ class UTCFormatter(logging.Formatter):
         color = LEVEL_COLORS.get(record.levelname, "")
         # Padded before coloring: the codes would count towards the width.
         record.levelname = f"{color}{record.levelname:<8}{RESET}"
-        record.name = f"{NAME_COLOR}{record.name}{RESET}"
-        status = getattr(record, "status", None)
-        if status is not None:
-            record.msg, record.args = colored_access(record, status), None
+        record.name = f"{NAME_COLOR}{record.name:<{NAME_WIDTH}}{RESET}"
+        if getattr(record, "columns", False):
+            record.msg, record.args = colored_columns(record), None
         return super().format(record)
 
     def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
@@ -112,39 +117,84 @@ class UTCFormatter(logging.Formatter):
         return f"{DIM}{stamp}{RESET}" if self.use_colors else stamp
 
 
-def colored_access(record: logging.LogRecord, status: int) -> str:
-    """An access line with its status colored by class, a slow request's
-    duration, and a WebSocket's close code unless it closed normally."""
+# Thresholds in ms for a duration's color, yellow from the first and red from
+# the second; None keeps it dim, as for a WebSocket's lifetime, which runs
+# long by design.
+SLOW_REQUEST = (1000, 5000)
+
+
+def log_columns(
+    logger: logging.Logger,
+    status: int | None,
+    ms: int | None,
+    kind: str,
+    rest: str,
+    *,
+    slow: tuple[int, int] | None = SLOW_REQUEST,
+    close_code: int | None = None,
+) -> None:
+    """Log a line in the access columns: status, duration, kind, then the rest.
+
+    Status takes three columns and is blank where there is none, the
+    duration six (`format_duration`), the kind eight (an HTTP method, `WS`,
+    or an app's own, such as a turn's `question`), so lines from different
+    loggers line up. `slow` sets when the duration is colored.
+    """
+    message = (
+        f"{'' if status is None else status:>3} {format_duration(ms)} {kind:<8} {rest}"
+    )
+    if close_code is not None:
+        message += f" closed {close_code}"
+    logger.info(
+        # As an argument, not the format: a path's %20 is not a placeholder.
+        "%s",
+        message,
+        # For the formatter's colors, which would otherwise have to parse
+        # them back out of the message.
+        extra={
+            "columns": True,
+            "status": status,
+            "duration_ms": ms,
+            "slow": slow,
+            "close_code": close_code,
+        },
+    )
+
+
+def colored_columns(record: logging.LogRecord) -> str:
+    """A `log_columns` line with its status colored by class, its duration
+    when slow, and a WebSocket's close code unless it closed normally."""
+    status: int | None = getattr(record, "status", None)
     ms: int | None = getattr(record, "duration_ms", None)
+    slow: tuple[int, int] | None = getattr(record, "slow", None)
     code: int | None = getattr(record, "close_code", None)
     message = record.getMessage()
-    head = f"{status} {format_duration(ms)}"
-    if not message.startswith(head):
-        return message
-    body = message[len(head) :]
+    head_width = 3 + 1 + 6
+    head, body = message[:head_width], message[head_width:]
 
-    # A request is dim while fast, yellow from a second, red from five. A
-    # WebSocket lives for minutes by design, so its lifetime stays dim.
-    if ms is None or ms < 1000 or getattr(record, "websocket", False):
-        slow = DIM
+    status_text = head[:3]
+    if status is not None:
+        status_text = f"{STATUS_COLORS.get(str(status)[0], '')}{status_text}{RESET}"
+    if slow is None or ms is None or ms < slow[0]:
+        color = DIM
     else:
-        slow = "\033[1;31m" if ms >= 5000 else "\033[33m"
+        color = "\033[33m" if ms < slow[1] else "\033[1;31m"
+    head = f"{status_text} {color}{head[4:]}{RESET}"
+
     tail = f" closed {code}"
     if code is not None and body.endswith(tail):
-        # 1000 and 1001 are a normal close and a client going away; 1011 is
-        # the app failing, anything else a dropped or refused connection.
-        color = (
+        # 1000 and 1001 are a normal close and a client going away, 1005 a
+        # close that gave no code, as a browser's often does: all dim. 1011
+        # is the app failing, anything else a dropped or refused connection.
+        code_color = (
             DIM
-            if code in (1000, 1001)
+            if code in (1000, 1001, 1005)
             else STATUS_COLORS["5"]
             if code == 1011
             else "\033[33m"
         )
-        body = f"{body[: -len(tail)]} {color}closed {code}{RESET}"
-    return (
-        f"{STATUS_COLORS.get(str(status)[0], '')}{status}{RESET} "
-        f"{slow}{format_duration(ms)}{RESET}{body}"
-    )
+        body = f"{body[: -len(tail)]} {code_color}closed {code}{RESET}"
+    return head + body
 
 
 def format_duration(ms: int | None) -> str:
@@ -360,29 +410,15 @@ class AccessLogMiddleware:
         method: str,
         close_code: int | None = None,
     ) -> None:
-        message = "%d %s %-7s %s %s"
-        args: tuple[object, ...] = (
+        log_columns(
+            self.logger,
             status,
-            format_duration(ms),
-            # Padded for OPTIONS, the longest method.
+            ms,
             method,
-            request_target(scope),
-            client_host(scope),
-        )
-        if close_code is not None:
-            message += " closed %d"
-            args += (close_code,)
-        self.logger.info(
-            message,
-            *args,
-            # For the formatter's colors, which would otherwise have to parse
-            # them back out of the message.
-            extra={
-                "status": status,
-                "duration_ms": ms,
-                "close_code": close_code,
-                "websocket": method == "WS",
-            },
+            f"{request_target(scope)} {client_host(scope)}",
+            # A WebSocket lives for minutes by design.
+            slow=None if method == "WS" else SLOW_REQUEST,
+            close_code=close_code,
         )
 
 
