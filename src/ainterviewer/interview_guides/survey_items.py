@@ -725,11 +725,10 @@ def create_survey_answer_model(survey_item: SurveyItem) -> SurveyAnswer:
             )
 
         case SliderItem() | NumberItem():
-            field_type = int | float
-            if survey_item.min is not None:
-                kwargs["ge"] = survey_item.min
-            if survey_item.max is not None:
-                kwargs["le"] = survey_item.max
+            # Bounds on each member: on the union pydantic writes `ge`/`le`
+            # into the JSON schema as is, which are not JSON Schema keywords.
+            bounds = Field(ge=survey_item.min, le=survey_item.max)
+            field_type = Annotated[int, bounds] | Annotated[float, bounds]
 
         case DateItem():
             field_type = date

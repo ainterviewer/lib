@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime, time
 from typing import get_args
 
@@ -384,6 +385,16 @@ class TestCreateSurveyAnswerModel:
         Model = create_survey_answer_model(item)
         with pytest.raises(ValidationError):
             Model(answer=101)  # ty:ignore[call-non-callable]
+
+    @pytest.mark.parametrize("required", [True, False])
+    def test_number_bounds_reach_the_json_schema(self, required):
+        # pydantic wrote bounds on a union as `ge`/`le`, which JSON Schema
+        # does not know: a synthetic respondent never saw the range.
+        item = NumberItem(min=1000, max=9999, step=None, required=required)
+        schema = json.dumps(create_survey_answer_model(item).model_json_schema())
+        assert '"minimum": 1000' in schema
+        assert '"maximum": 9999' in schema
+        assert '"ge"' not in schema and '"le"' not in schema
 
     def test_slider_endpoints_are_answers(self):
         # A synthetic respondent must be able to pick either end of the
