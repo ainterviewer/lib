@@ -7,6 +7,10 @@ or an issue it was pasted into:
     2026-12-15T14:03:12.481Z INFO     app.db.crud  Created interview 42
     2026-12-15T14:03:12.502Z INFO     access  77.66.97.47 "GET /api/me HTTP/1.1" 200 12ms
 
+In a terminal (a dev server, not `docker logs` or journald) the level,
+logger name and a request's status and duration are colored, unless
+NO_COLOR is set.
+
 An app calls `configure_logging()` when its module is imported, which runs
 after uvicorn or `fastapi run` has set up its own logging, so this config
 wins whichever command started the server. Request lines come from
@@ -16,6 +20,8 @@ and cannot leave out health checks.
 
 import logging
 import logging.config
+import os
+import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, MutableMapping
 from typing import Any
@@ -30,19 +36,76 @@ FORMAT = "%(asctime)s %(levelname)-8s %(name)s  %(message)s"
 QUIET = ("httpx", "httpcore", "watchfiles")
 
 
+RESET = "\033[0m"
+DIM = "\033[2m"
+LEVEL_COLORS = {
+    "DEBUG": DIM,
+    "INFO": "\033[32m",
+    "WARNING": "\033[33m",
+    "ERROR": "\033[1;31m",
+    "CRITICAL": "\033[1;31m",
+}
+STATUS_COLORS = {"2": "\033[32m", "3": "\033[36m", "4": "\033[33m", "5": "\033[1;31m"}
+NAME_COLOR = "\033[35m"
+
+
 class UTCFormatter(logging.Formatter):
-    """ISO 8601 timestamps in UTC with milliseconds: 2026-12-15T14:03:12.481Z."""
+    """ISO 8601 timestamps in UTC with milliseconds: 2026-12-15T14:03:12.481Z.
+
+    With `use_colors`, the timestamp is dimmed, the level and logger name
+    colored, and an access line's status colored by class and its duration
+    when slow. The record itself is left as it came.
+    """
 
     converter = time.gmtime
     default_time_format = "%Y-%m-%dT%H:%M:%S"
     default_msec_format = "%s.%03dZ"
+
+    def __init__(self, fmt: str | None = None, *, use_colors: bool = False) -> None:
+        super().__init__(fmt)
+        self.use_colors = use_colors
 
     def format(self, record: logging.LogRecord) -> str:
         # uvicorn logs everything about the server, "Started server process"
         # included, as `uvicorn.error`, which reads as an error that isn't.
         if record.name == "uvicorn.error":
             record.name = "uvicorn"
+        if not self.use_colors:
+            return super().format(record)
+
+        record = logging.makeLogRecord(record.__dict__)
+        color = LEVEL_COLORS.get(record.levelname, "")
+        # Padded before coloring: the codes would count towards the width.
+        record.levelname = f"{color}{record.levelname:<8}{RESET}"
+        record.name = f"{NAME_COLOR}{record.name}{RESET}"
+        status = getattr(record, "status", None)
+        if status is not None:
+            record.msg, record.args = colored_access(record, status), None
         return super().format(record)
+
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        stamp = super().formatTime(record, datefmt)
+        return f"{DIM}{stamp}{RESET}" if self.use_colors else stamp
+
+
+def colored_access(record: logging.LogRecord, status: int) -> str:
+    """An access line with its status colored by class and a slow duration."""
+    ms: int = getattr(record, "duration_ms", 0)
+    message = record.getMessage()
+    tail = f" {status} {ms}ms"
+    if not message.endswith(tail):
+        return message
+    # Dim while fast; a second or more turns yellow, five seconds red.
+    slow = "\033[1;31m" if ms >= 5000 else "\033[33m" if ms >= 1000 else DIM
+    return (
+        f"{message[: -len(tail)]} {STATUS_COLORS.get(str(status)[0], '')}{status}"
+        f"{RESET} {slow}{ms}ms{RESET}"
+    )
+
+
+def use_colors() -> bool:
+    """Whether stderr is a terminal and NO_COLOR (no-color.org) is unset."""
+    return sys.stderr.isatty() and not os.environ.get("NO_COLOR")
 
 
 def configure_logging(
@@ -58,7 +121,9 @@ def configure_logging(
         {
             "version": 1,
             "disable_existing_loggers": False,
-            "formatters": {"plain": {"()": UTCFormatter, "format": FORMAT}},
+            "formatters": {
+                "plain": {"()": UTCFormatter, "fmt": FORMAT, "use_colors": use_colors()}
+            },
             "handlers": {
                 "stderr": {
                     "class": "logging.StreamHandler",
@@ -126,6 +191,9 @@ class AccessLogMiddleware:
                 scope.get("http_version", "1.1"),
                 status,
                 ms,
+                # For the formatter's colors, which would otherwise have to
+                # parse them back out of the message.
+                extra={"status": status, "duration_ms": ms},
             )
 
 

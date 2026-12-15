@@ -95,3 +95,40 @@ def test_module_loggers_and_uvicorn_share_the_root_handler():
         assert logging.getLogger("httpx").level == logging.WARNING
     finally:
         root.handlers[:], root.level = saved[0], saved[1]
+
+
+def _record(name="app.db.crud", level=logging.INFO, msg="hi", args=None, **extra):
+    record = logging.LogRecord(name, level, __file__, 1, msg, args, None)
+    record.__dict__.update(extra)
+    return record
+
+
+def test_lines_are_plain_without_colors():
+    line = UTCFormatter("%(levelname)-8s %(name)s  %(message)s").format(_record())
+
+    assert line == "INFO     app.db.crud  hi"
+
+
+def test_colors_mark_level_and_name_but_keep_the_columns():
+    formatter = UTCFormatter("%(levelname)-8s %(name)s  %(message)s", use_colors=True)
+    record = _record(level=logging.WARNING)
+    line = formatter.format(record)
+
+    assert line == "\033[33mWARNING \033[0m \033[35mapp.db.crud\033[0m  hi"
+    # The record other handlers see is left as it came.
+    assert (record.levelname, record.name) == ("WARNING", "app.db.crud")
+
+
+def test_colors_mark_an_access_lines_status_and_slow_duration():
+    formatter = UTCFormatter("%(message)s", use_colors=True)
+    record = _record(
+        name="access",
+        msg='%s "%s %s HTTP/%s" %d %dms',
+        args=("1.2.3.4", "GET", "/x", "1.1", 503, 6090),
+        status=503,
+        duration_ms=6090,
+    )
+
+    assert formatter.format(record) == (
+        '1.2.3.4 "GET /x HTTP/1.1" \033[1;31m503\033[0m \033[1;31m6090ms\033[0m'
+    )
