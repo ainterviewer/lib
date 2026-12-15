@@ -4,6 +4,12 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.9.8] - 2026-12-15
+
+### Bug Fixes
+
+- (agents) Give simulated respondents the range of a number or slider
+
 ## [0.9.7] - 2026-12-15
 
 ### Bug Fixes
