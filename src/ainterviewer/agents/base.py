@@ -6,6 +6,7 @@ from jinja2 import BaseLoader
 from pydantic import BaseModel
 
 from ainterviewer.agents.prompts import BasePrompts, get_agent_prompts
+from ainterviewer.logs import content_logger
 from ainterviewer.lpm.clients import chat
 from ainterviewer.lpm.types import Message
 from ainterviewer.types import LanguageCode
@@ -44,6 +45,8 @@ class BaseAgent[PromptT: "BasePrompts"](ABC):
         # at debug only, and the library configures no handler: whether
         # they are written anywhere is the application's decision.
         self.logger = logging.getLogger(type(self).__module__)
+        # For anything carrying the interview's text; see `content_logger`.
+        self.content_logger = content_logger
 
     @property
     def language(self):

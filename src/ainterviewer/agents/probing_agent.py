@@ -173,9 +173,9 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         messages = self.messages + [
             Message(role=MessageRole.USER, content=probing_prompt)
         ]
-        self.logger.debug("Generating probe: %s", messages)
+        self.content_logger.debug("Generating probe: %s", messages)
         probe = strip_leading_filler(await self.chat_api(messages), self._language)
-        self.logger.debug("Probe generated: %s", probe)
+        self.content_logger.debug("Probe generated: %s", probe)
         return probe
 
     async def generate_suggested_probe(
@@ -208,7 +208,9 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         )
         messages = self.messages + [Message(role=MessageRole.USER, content=prompt)]
 
-        self.logger.debug("Generating %s suggested probe: %s", steering, messages)
+        self.content_logger.debug(
+            "Generating %s suggested probe: %s", steering, messages
+        )
 
         error: Exception | None = None
         for _ in range(SUGGESTED_PROBE_ATTEMPTS):
@@ -230,7 +232,7 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
                     question=strip_leading_filler(choice["question"], self._language),
                 )
 
-            self.logger.debug("Suggested probe generated: %s", probe)
+            self.content_logger.debug("Suggested probe generated: %s", probe)
             return probe
 
         assert error is not None
@@ -269,7 +271,7 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
         ]
         self.logger.debug("Generating specialized probe (%s)", strategy_name)
         question = strip_leading_filler(await self.chat_api(messages), self._language)
-        self.logger.debug("Specialized probe (%s): %s", strategy_name, question)
+        self.content_logger.debug("Specialized probe (%s): %s", strategy_name, question)
         return {"strategy": strategy_name, "question": question}
 
     async def generate_master_to_one_probe(
@@ -373,7 +375,7 @@ class ProbingAgent(BaseAgent[ProbingAgentPrompts]):
 
         probe = strip_leading_filler(await self.chat_api(messages), self._language)
 
-        self.logger.debug("Master selected probe: %s", probe)
+        self.content_logger.debug("Master selected probe: %s", probe)
 
         return probe
 

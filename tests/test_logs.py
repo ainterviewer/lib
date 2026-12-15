@@ -269,3 +269,15 @@ def test_colors_mark_an_access_lines_status_and_slow_duration():
     assert formatter.format(record) == (
         "\033[1;31m503\033[0m \033[1;31m 6.09s\033[0m GET     /x 1.2.3.4"
     )
+
+
+def test_interview_text_stays_out_of_the_logs_at_debug(caplog):
+    from ainterviewer.agents.base import content_logger
+
+    # The root at DEBUG, as someone chasing a bug on a server might set it.
+    caplog.set_level(logging.DEBUG)
+    content_logger.debug("classifying text: %s", "my salary is 41,000")
+    logging.getLogger("ainterviewer.agents").debug("Master selecting probe strategy")
+
+    assert "salary" not in caplog.text
+    assert "Master selecting probe strategy" in caplog.text

@@ -60,6 +60,19 @@ STATUS_COLORS = {
 NAME_COLOR = "\033[35m"
 
 
+# What an interview's agents send the model and get back: prompts with the
+# conversation so far, and the probes and classifications written from it.
+# That is research data, so it is off whatever the root level, DEBUG
+# included, and on only where AINTERVIEWER_LOG_CONTENT=1 asks for it, as in
+# a dev shell working on prompts. Never set it on a server.
+content_logger = logging.getLogger("ainterviewer.content")
+content_logger.setLevel(
+    logging.DEBUG
+    if os.environ.get("AINTERVIEWER_LOG_CONTENT") == "1"
+    else logging.WARNING
+)
+
+
 class UTCFormatter(logging.Formatter):
     """ISO 8601 timestamps in UTC with milliseconds: 2026-12-15T14:03:12.481Z.
 
