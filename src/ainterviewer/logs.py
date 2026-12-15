@@ -5,9 +5,9 @@ so it reads the same in `docker logs`, `journalctl -o cat`, a dev terminal
 or an issue it was pasted into:
 
     2026-12-15T14:03:12.481Z INFO     app.db.crud  Created interview 42
-    2026-12-15T14:03:12.502Z INFO     access  200    12ms GET     /api/me 77.66.97.47
-    2026-12-15T14:03:13.020Z INFO     access  101       - WS      /ws/ai 77.66.97.47
-    2026-12-15T14:38:25.311Z INFO     access  101  35m12s WS      /ws/ai 77.66.97.47 closed 1001
+    2026-12-15T14:03:12.502Z INFO     access  200   12ms GET     /api/me 77.66.97.47
+    2026-12-15T14:03:13.020Z INFO     access  101      - WS      /ws/ai 77.66.97.47
+    2026-12-15T14:38:25.311Z INFO     access  101 35m12s WS      /ws/ai 77.66.97.47 closed 1001
 
 In a terminal (a dev server, not `docker logs` or journald) the level,
 logger name and a request's status and duration are colored, unless
@@ -135,18 +135,29 @@ def colored_access(record: logging.LogRecord, status: int) -> str:
 
 
 def format_duration(ms: int | None) -> str:
-    """Seven columns: `   12ms`, ` 35m12s` or `  1h05m`; `      -` for none."""
+    """Six columns, about three significant digits: `  12ms`, ` 1.25s`,
+    ` 58.5s`, `35m12s`, ` 1h05m`; `     -` for none yet.
+
+    The unit grows with the value, as Go prints a duration, so a number
+    never needs its digits counted.
+    """
+    # Each bound is where the next format would round up to the one after:
+    # 9995ms would print as 10.00s, 59950ms as 60.0s.
     if ms is None:
         text = "-"
-    elif ms < 100_000:
+    elif ms < 1000:
         text = f"{ms}ms"
+    elif ms < 9995:
+        text = f"{ms / 1000:.2f}s"
+    elif ms < 59_950:
+        text = f"{ms / 1000:.1f}s"
     elif ms < 3_600_000:
-        minutes, seconds = divmod(ms // 1000, 60)
+        minutes, seconds = divmod(round(ms / 1000), 60)
         text = f"{minutes}m{seconds:02d}s"
     else:
         hours, minutes = divmod(ms // 60_000, 60)
         text = f"{hours}h{minutes:02d}m"
-    return f"{text:>7}"
+    return f"{text:>6}"
 
 
 class DropUvicornWebSocketLines(logging.Filter):

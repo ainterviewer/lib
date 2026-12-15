@@ -187,14 +187,19 @@ async def test_a_websocket_whose_app_fails_closes_with_1011(caplog):
 @pytest.mark.parametrize(
     ("ms", "text"),
     [
-        (None, "      -"),
-        (12, "   12ms"),
-        (99_999, "99999ms"),
-        (2_112_000, " 35m12s"),
-        (3_900_000, "  1h05m"),
+        (None, "     -"),
+        (12, "  12ms"),
+        (999, " 999ms"),
+        (1250, " 1.25s"),
+        (9994, " 9.99s"),
+        (9995, " 10.0s"),
+        (58_481, " 58.5s"),
+        (59_950, " 1m00s"),
+        (2_112_000, "35m12s"),
+        (3_900_000, " 1h05m"),
     ],
 )
-def test_durations_take_seven_columns(ms, text):
+def test_durations_take_six_columns(ms, text):
     assert format_duration(ms) == text
 
 
@@ -262,5 +267,5 @@ def test_colors_mark_an_access_lines_status_and_slow_duration():
     )
 
     assert formatter.format(record) == (
-        "\033[1;31m503\033[0m \033[1;31m 6090ms\033[0m GET     /x 1.2.3.4"
+        "\033[1;31m503\033[0m \033[1;31m 6.09s\033[0m GET     /x 1.2.3.4"
     )
