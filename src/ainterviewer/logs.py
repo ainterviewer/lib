@@ -6,6 +6,8 @@ or an issue it was pasted into:
 
     2026-12-15T14:03:12.481Z INFO     app.db.crud  Created interview 42
     2026-12-15T14:03:12.502Z INFO     access  200    12ms GET     /api/me 77.66.97.47
+    2026-12-15T14:03:13.020Z INFO     access  101       - WS      /ws/ai 77.66.97.47
+    2026-12-15T14:38:25.311Z INFO     access  101  35m12s WS      /ws/ai 77.66.97.47 closed 1001
 
 In a terminal (a dev server, not `docker logs` or journald) the level,
 logger name and a request's status and duration are colored, unless
@@ -15,7 +17,9 @@ An app calls `configure_logging()` when its module is imported, which runs
 after uvicorn or `fastapi run` has set up its own logging, so this config
 wins whichever command started the server. Request lines come from
 `AccessLogMiddleware` instead of uvicorn's access log, which has no duration
-and cannot leave out health checks.
+and cannot leave out health checks. It logs a WebSocket when it opens and
+again when it closes, with its lifetime and close code, in place of
+uvicorn's handshake and "connection open/closed" lines, which say neither.
 """
 
 import logging
@@ -45,7 +49,14 @@ LEVEL_COLORS = {
     "ERROR": "\033[1;31m",
     "CRITICAL": "\033[1;31m",
 }
-STATUS_COLORS = {"2": "\033[32m", "3": "\033[36m", "4": "\033[33m", "5": "\033[1;31m"}
+# 1xx is a WebSocket opening (101), cyan like a redirect: neither is an outcome.
+STATUS_COLORS = {
+    "1": "\033[36m",
+    "2": "\033[32m",
+    "3": "\033[36m",
+    "4": "\033[33m",
+    "5": "\033[1;31m",
+}
 NAME_COLOR = "\033[35m"
 
 
@@ -89,18 +100,77 @@ class UTCFormatter(logging.Formatter):
 
 
 def colored_access(record: logging.LogRecord, status: int) -> str:
-    """An access line with its status colored by class and a slow duration."""
-    ms: int = getattr(record, "duration_ms", 0)
+    """An access line with its status colored by class, a slow request's
+    duration, and a WebSocket's close code unless it closed normally."""
+    ms: int | None = getattr(record, "duration_ms", None)
+    code: int | None = getattr(record, "close_code", None)
     message = record.getMessage()
-    head = f"{status} {ms:>5}ms"
+    head = f"{status} {format_duration(ms)}"
     if not message.startswith(head):
         return message
-    # Dim while fast; a second or more turns yellow, five seconds red.
-    slow = "\033[1;31m" if ms >= 5000 else "\033[33m" if ms >= 1000 else DIM
+    body = message[len(head) :]
+
+    # A request is dim while fast, yellow from a second, red from five. A
+    # WebSocket lives for minutes by design, so its lifetime stays dim.
+    if ms is None or ms < 1000 or getattr(record, "websocket", False):
+        slow = DIM
+    else:
+        slow = "\033[1;31m" if ms >= 5000 else "\033[33m"
+    tail = f" closed {code}"
+    if code is not None and body.endswith(tail):
+        # 1000 and 1001 are a normal close and a client going away; 1011 is
+        # the app failing, anything else a dropped or refused connection.
+        color = (
+            DIM
+            if code in (1000, 1001)
+            else STATUS_COLORS["5"]
+            if code == 1011
+            else "\033[33m"
+        )
+        body = f"{body[: -len(tail)]} {color}closed {code}{RESET}"
     return (
         f"{STATUS_COLORS.get(str(status)[0], '')}{status}{RESET} "
-        f"{slow}{ms:>5}ms{RESET}{message[len(head) :]}"
+        f"{slow}{format_duration(ms)}{RESET}{body}"
     )
+
+
+def format_duration(ms: int | None) -> str:
+    """Seven columns: `   12ms`, ` 35m12s` or `  1h05m`; `      -` for none."""
+    if ms is None:
+        text = "-"
+    elif ms < 100_000:
+        text = f"{ms}ms"
+    elif ms < 3_600_000:
+        minutes, seconds = divmod(ms // 1000, 60)
+        text = f"{minutes}m{seconds:02d}s"
+    else:
+        hours, minutes = divmod(ms // 60_000, 60)
+        text = f"{hours}h{minutes:02d}m"
+    return f"{text:>7}"
+
+
+class DropUvicornWebSocketLines(logging.Filter):
+    """Drop uvicorn's WebSocket lines, which `AccessLogMiddleware` replaces.
+
+    Matched on uvicorn's message templates, the same in all three of its
+    WebSocket implementations: the handshake (`"WebSocket /ws/ai"
+    [accepted]`, or a refusal's status) and the "connection open" and
+    "connection closed" the `websockets` package logs on uvicorn's logger,
+    which name no connection.
+    """
+
+    TEMPLATES = frozenset(
+        {
+            '%s - "WebSocket %s" [accepted]',
+            '%s - "WebSocket %s" 403',
+            '%s - "WebSocket %s" %d',
+            "connection open",
+            "connection closed",
+        }
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.msg not in self.TEMPLATES
 
 
 def use_colors() -> bool:
@@ -124,6 +194,7 @@ def configure_logging(
             "formatters": {
                 "plain": {"()": UTCFormatter, "fmt": FORMAT, "use_colors": use_colors()}
             },
+            "filters": {"websockets": {"()": DropUvicornWebSocketLines}},
             "handlers": {
                 "stderr": {
                     "class": "logging.StreamHandler",
@@ -135,7 +206,11 @@ def configure_logging(
             "root": {"level": level, "handlers": ["stderr"]},
             "loggers": {
                 "uvicorn": {"handlers": [], "propagate": True},
-                "uvicorn.error": {"handlers": [], "propagate": True},
+                "uvicorn.error": {
+                    "handlers": [],
+                    "propagate": True,
+                    "filters": ["websockets"],
+                },
                 "uvicorn.access": {"handlers": ["null"], "propagate": False},
                 **{name: {"level": logging.WARNING} for name in quiet},
             },
@@ -151,16 +226,22 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 
 class AccessLogMiddleware:
-    """Log one line per HTTP request: status, duration, method, path, client.
+    """Log HTTP requests and WebSockets: status, duration, method, path, client.
 
     The fixed-width fields come first, so status, duration, method and path
     each start in the same column on every line; the client, as wide as its
     address, comes last. The HTTP version is left out: it is 1.1 throughout.
 
+    An HTTP request is one line once its response is sent. A WebSocket is
+    two, both with status 101 and method `WS`: one when the app accepts it,
+    so a live connection shows, and one when it closes, with its lifetime
+    and close code. A handshake the app turns down is one line with the
+    status the client got.
+
     A plain ASGI middleware rather than Starlette's `BaseHTTPMiddleware`, so
     streamed responses pass through untouched; the duration runs until the
-    last byte is sent. WebSocket handshakes are left to uvicorn, which logs
-    them itself. Requests to `skip_paths` (health checks) are not logged.
+    last byte is sent. Requests to `skip_paths` (health checks) are not
+    logged.
     """
 
     def __init__(self, app: ASGIApp, skip_paths: Iterable[str] = ()) -> None:
@@ -169,10 +250,20 @@ class AccessLogMiddleware:
         self.logger = logging.getLogger("access")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"] in self.skip_paths:
+        # The type first: a lifespan scope has no path, and a KeyError here
+        # would pass for an app without lifespan support, which uvicorn then
+        # starts without running its startup.
+        if (
+            scope["type"] not in ("http", "websocket")
+            or scope["path"] in self.skip_paths
+        ):
             await self.app(scope, receive, send)
-            return
+        elif scope["type"] == "http":
+            await self.http(scope, receive, send)
+        else:
+            await self.websocket(scope, receive, send)
 
+    async def http(self, scope: Scope, receive: Receive, send: Send) -> None:
         # What uvicorn sends when the app raises before it responds.
         status = 500
 
@@ -186,20 +277,93 @@ class AccessLogMiddleware:
         try:
             await self.app(scope, receive, send_and_record)
         finally:
-            ms = round((time.perf_counter() - start) * 1000)
-            self.logger.info(
-                # Padded for OPTIONS, the longest method, and a duration of
-                # up to 99 seconds.
-                "%d %5dms %-7s %s %s",
-                status,
-                ms,
-                scope["method"],
-                request_target(scope),
-                client_host(scope),
-                # For the formatter's colors, which would otherwise have to
-                # parse them back out of the message.
-                extra={"status": status, "duration_ms": ms},
-            )
+            self.log(scope, status, elapsed_ms(start), scope["method"])
+
+    async def websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
+        accepted = False
+        # The status a refused handshake got, and the code an accepted
+        # connection closed with, from whichever side closed it first.
+        refused: int | None = None
+        close_code: int | None = None
+
+        async def send_and_record(message: Message) -> None:
+            nonlocal accepted, refused, close_code
+            if message["type"] == "websocket.accept":
+                accepted = True
+                self.log(scope, 101, None, "WS")
+            elif message["type"] == "websocket.close":
+                if accepted:
+                    close_code = close_code or message.get("code", 1000)
+                else:
+                    # uvicorn answers a close before the accept with a 403.
+                    refused = 403
+            elif message["type"] == "websocket.http.response.start":
+                refused = message["status"]
+            await send(message)
+
+        async def receive_and_record() -> Message:
+            nonlocal close_code
+            message = await receive()
+            if message["type"] == "websocket.disconnect":
+                # 1005 is the code for a close frame that carried none.
+                close_code = close_code or message.get("code", 1005)
+            return message
+
+        start = time.perf_counter()
+        try:
+            await self.app(scope, receive_and_record, send_and_record)
+        except Exception:
+            # What uvicorn answers or closes with when the app raises.
+            if accepted:
+                close_code = close_code or 1011
+            else:
+                refused = refused or 500
+            raise
+        finally:
+            ms = elapsed_ms(start)
+            if accepted:
+                # An app that returns without closing is closed with a 1000.
+                self.log(scope, 101, ms, "WS", close_code or 1000)
+            else:
+                # Returning without accepting gets the client a 403 too.
+                self.log(scope, refused or 403, ms, "WS")
+
+    def log(
+        self,
+        scope: Scope,
+        status: int,
+        ms: int | None,
+        method: str,
+        close_code: int | None = None,
+    ) -> None:
+        message = "%d %s %-7s %s %s"
+        args: tuple[object, ...] = (
+            status,
+            format_duration(ms),
+            # Padded for OPTIONS, the longest method.
+            method,
+            request_target(scope),
+            client_host(scope),
+        )
+        if close_code is not None:
+            message += " closed %d"
+            args += (close_code,)
+        self.logger.info(
+            message,
+            *args,
+            # For the formatter's colors, which would otherwise have to parse
+            # them back out of the message.
+            extra={
+                "status": status,
+                "duration_ms": ms,
+                "close_code": close_code,
+                "websocket": method == "WS",
+            },
+        )
+
+
+def elapsed_ms(start: float) -> int:
+    return round((time.perf_counter() - start) * 1000)
 
 
 def client_host(scope: Scope) -> str:

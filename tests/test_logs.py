@@ -4,7 +4,13 @@ import logging
 
 import pytest
 
-from ainterviewer.logs import AccessLogMiddleware, UTCFormatter, configure_logging
+from ainterviewer.logs import (
+    AccessLogMiddleware,
+    DropUvicornWebSocketLines,
+    UTCFormatter,
+    configure_logging,
+    format_duration,
+)
 
 
 def _scope(path="/api/me", query=b"", client=("77.66.97.47", 0), type_="http"):
@@ -70,12 +76,134 @@ async def test_a_failed_request_is_logged_as_500(caplog):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("scope", [_scope(path="/health"), _scope(type_="websocket")])
-async def test_health_checks_and_websockets_are_not_logged(caplog, scope):
+async def test_health_checks_are_not_logged(caplog):
     caplog.set_level(logging.INFO, logger="access")
-    await _call(AccessLogMiddleware(_app(), skip_paths=["/health"]), scope)
+    await _call(AccessLogMiddleware(_app(), skip_paths=["/health"]), _scope("/health"))
 
     assert caplog.records == []
+
+
+@pytest.mark.anyio
+async def test_lifespan_reaches_the_app(caplog):
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(scope["type"])
+
+    caplog.set_level(logging.INFO, logger="access")
+
+    async def receive():
+        return {"type": "lifespan.startup"}
+
+    async def send(message):
+        pass
+
+    await AccessLogMiddleware(app)({"type": "lifespan"}, receive, send)
+
+    assert seen == ["lifespan"]
+    assert caplog.records == []
+
+
+def _ws_app(*steps):
+    """A WebSocket app that sends or receives each of `steps` in turn."""
+
+    async def app(scope, receive, send):
+        for step in steps:
+            if isinstance(step, BaseException):
+                raise step
+            if step == "receive":
+                await receive()
+            else:
+                await send(step)
+
+    return app
+
+
+async def _ws_call(app, incoming=({"type": "websocket.connect"},)):
+    pending = list(incoming)
+
+    async def receive():
+        return pending.pop(0)
+
+    async def send(message):
+        pass
+
+    await AccessLogMiddleware(app)(_scope("/ws/ai", type_="websocket"), receive, send)
+
+
+def _lines(caplog):
+    return [" ".join(r.getMessage().split()) for r in caplog.records]
+
+
+ACCEPT = {"type": "websocket.accept"}
+
+
+@pytest.mark.anyio
+async def test_a_websocket_is_logged_when_it_opens_and_when_it_closes(caplog):
+    caplog.set_level(logging.INFO, logger="access")
+    app = _ws_app("receive", ACCEPT, "receive")
+    incoming = [
+        {"type": "websocket.connect"},
+        {"type": "websocket.disconnect", "code": 1001},
+    ]
+    await _ws_call(app, incoming)
+
+    opened, closed = _lines(caplog)
+    assert opened == "101 - WS /ws/ai 77.66.97.47"
+    assert closed.startswith("101 ") and closed.endswith(
+        " WS /ws/ai 77.66.97.47 closed 1001"
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("steps", "line"),
+    [
+        (["receive", {"type": "websocket.close", "code": 1008}], "403"),
+        (["receive", {"type": "websocket.http.response.start", "status": 401}], "401"),
+        (["receive"], "403"),
+    ],
+    ids=["closed-before-accept", "denial-response", "returned-without-accepting"],
+)
+async def test_a_refused_handshake_is_one_line_with_the_clients_status(
+    caplog, steps, line
+):
+    caplog.set_level(logging.INFO, logger="access")
+    await _ws_call(_ws_app(*steps))
+
+    (only,) = _lines(caplog)
+    assert only.startswith(f"{line} ") and only.endswith(" WS /ws/ai 77.66.97.47")
+
+
+@pytest.mark.anyio
+async def test_a_websocket_whose_app_fails_closes_with_1011(caplog):
+    caplog.set_level(logging.INFO, logger="access")
+    with pytest.raises(RuntimeError):
+        await _ws_call(_ws_app("receive", ACCEPT, RuntimeError()))
+
+    assert _lines(caplog)[-1].endswith(" closed 1011")
+
+
+@pytest.mark.parametrize(
+    ("ms", "text"),
+    [
+        (None, "      -"),
+        (12, "   12ms"),
+        (99_999, "99999ms"),
+        (2_112_000, " 35m12s"),
+        (3_900_000, "  1h05m"),
+    ],
+)
+def test_durations_take_seven_columns(ms, text):
+    assert format_duration(ms) == text
+
+
+def test_uvicorns_websocket_lines_are_dropped():
+    keep = DropUvicornWebSocketLines().filter
+
+    assert not keep(_record(name="uvicorn.error", msg='%s - "WebSocket %s" [accepted]'))
+    assert not keep(_record(name="uvicorn.error", msg="connection open"))
+    assert keep(_record(name="uvicorn.error", msg="Started server process [%d]"))
 
 
 def test_timestamps_are_utc_with_milliseconds():
@@ -127,8 +255,8 @@ def test_colors_mark_an_access_lines_status_and_slow_duration():
     formatter = UTCFormatter("%(message)s", use_colors=True)
     record = _record(
         name="access",
-        msg="%d %5dms %-7s %s %s",
-        args=(503, 6090, "GET", "/x", "1.2.3.4"),
+        msg="%d %s %-7s %s %s",
+        args=(503, format_duration(6090), "GET", "/x", "1.2.3.4"),
         status=503,
         duration_ms=6090,
     )
