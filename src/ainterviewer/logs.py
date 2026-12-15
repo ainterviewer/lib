@@ -5,7 +5,7 @@ so it reads the same in `docker logs`, `journalctl -o cat`, a dev terminal
 or an issue it was pasted into:
 
     2026-12-15T14:03:12.481Z INFO     app.db.crud  Created interview 42
-    2026-12-15T14:03:12.502Z INFO     access  77.66.97.47 "GET /api/me HTTP/1.1" 200 12ms
+    2026-12-15T14:03:12.502Z INFO     access  200    12ms GET     /api/me 77.66.97.47
 
 In a terminal (a dev server, not `docker logs` or journald) the level,
 logger name and a request's status and duration are colored, unless
@@ -92,14 +92,14 @@ def colored_access(record: logging.LogRecord, status: int) -> str:
     """An access line with its status colored by class and a slow duration."""
     ms: int = getattr(record, "duration_ms", 0)
     message = record.getMessage()
-    tail = f" {status} {ms}ms"
-    if not message.endswith(tail):
+    head = f"{status} {ms:>5}ms"
+    if not message.startswith(head):
         return message
     # Dim while fast; a second or more turns yellow, five seconds red.
     slow = "\033[1;31m" if ms >= 5000 else "\033[33m" if ms >= 1000 else DIM
     return (
-        f"{message[: -len(tail)]} {STATUS_COLORS.get(str(status)[0], '')}{status}"
-        f"{RESET} {slow}{ms}ms{RESET}"
+        f"{STATUS_COLORS.get(str(status)[0], '')}{status}{RESET} "
+        f"{slow}{ms:>5}ms{RESET}{message[len(head) :]}"
     )
 
 
@@ -151,7 +151,11 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 
 class AccessLogMiddleware:
-    """Log one line per HTTP request: client, request line, status, duration.
+    """Log one line per HTTP request: status, duration, method, path, client.
+
+    The fixed-width fields come first, so status, duration, method and path
+    each start in the same column on every line; the client, as wide as its
+    address, comes last. The HTTP version is left out: it is 1.1 throughout.
 
     A plain ASGI middleware rather than Starlette's `BaseHTTPMiddleware`, so
     streamed responses pass through untouched; the duration runs until the
@@ -184,13 +188,14 @@ class AccessLogMiddleware:
         finally:
             ms = round((time.perf_counter() - start) * 1000)
             self.logger.info(
-                '%s "%s %s HTTP/%s" %d %dms',
-                client_host(scope),
-                scope["method"],
-                request_target(scope),
-                scope.get("http_version", "1.1"),
+                # Padded for OPTIONS, the longest method, and a duration of
+                # up to 99 seconds.
+                "%d %5dms %-7s %s %s",
                 status,
                 ms,
+                scope["method"],
+                request_target(scope),
+                client_host(scope),
                 # For the formatter's colors, which would otherwise have to
                 # parse them back out of the message.
                 extra={"status": status, "duration_ms": ms},

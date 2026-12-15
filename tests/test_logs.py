@@ -49,10 +49,14 @@ async def test_a_request_is_logged_with_its_status_and_duration(caplog):
     assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
     (record,) = caplog.records
     assert record.name == "access"
-    assert record.getMessage().startswith(
-        '77.66.97.47 "GET /api/me?limit=10 HTTP/1.1" 404 '
+    status, ms, method, target, client = record.getMessage().split()
+    assert (status, method, target, client) == (
+        "404",
+        "GET",
+        "/api/me?limit=10",
+        "77.66.97.47",
     )
-    assert record.getMessage().endswith("ms")
+    assert ms.endswith("ms")
 
 
 @pytest.mark.anyio
@@ -62,7 +66,7 @@ async def test_a_failed_request_is_logged_as_500(caplog):
         await _call(AccessLogMiddleware(_app(error=RuntimeError())), _scope())
 
     (record,) = caplog.records
-    assert '"GET /api/me HTTP/1.1" 500 ' in record.getMessage()
+    assert record.getMessage().startswith("500 ")
 
 
 @pytest.mark.anyio
@@ -123,12 +127,12 @@ def test_colors_mark_an_access_lines_status_and_slow_duration():
     formatter = UTCFormatter("%(message)s", use_colors=True)
     record = _record(
         name="access",
-        msg='%s "%s %s HTTP/%s" %d %dms',
-        args=("1.2.3.4", "GET", "/x", "1.1", 503, 6090),
+        msg="%d %5dms %-7s %s %s",
+        args=(503, 6090, "GET", "/x", "1.2.3.4"),
         status=503,
         duration_ms=6090,
     )
 
     assert formatter.format(record) == (
-        '1.2.3.4 "GET /x HTTP/1.1" \033[1;31m503\033[0m \033[1;31m6090ms\033[0m'
+        "\033[1;31m503\033[0m \033[1;31m 6090ms\033[0m GET     /x 1.2.3.4"
     )
