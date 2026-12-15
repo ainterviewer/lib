@@ -65,6 +65,7 @@ from ainterviewer.interview_guides.survey_items import (
     RadioItem,
     RankingItem,
     SliderItem,
+    Step,
     SurveyItem,
     SurveyItemBase,
     TimeItem,
@@ -252,7 +253,7 @@ class LocalizedSliderItem(SurveyItemBase):
     max: int | float
     min_label: LocalizedText | None = None
     max_label: LocalizedText | None = None
-    step: int | float | None = 1
+    step: Step = 1
 
 
 LocalizedSurveyItem = Annotated[

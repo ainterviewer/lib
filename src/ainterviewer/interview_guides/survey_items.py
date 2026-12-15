@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -567,6 +568,16 @@ def _on_step(value: float, step: float | None, base: float | None) -> bool:
     return abs(round(steps) - steps) <= 1e-9
 
 
+def _positive_step[T: float](step: T | None) -> T | None:
+    return step if step is None or step > 0 else None
+
+
+#: A slider's or number's step. One of zero or less moves the value nowhere,
+#: so it is read as no step, which a guide saved before steps were checked
+#: may still hold.
+Step = Annotated[int | float | None, AfterValidator(_positive_step)]
+
+
 def _iso_bound[T: (date, datetime, time)](
     parse: Callable[[str], T], value: str | None
 ) -> T | None:
@@ -580,7 +591,7 @@ class SliderItem(SurveyItemBase):
     max: int | float
     min_label: str | None = None
     max_label: str | None = None
-    step: int | float | None = 1
+    step: Step = 1
 
     @validate_strict
     def validate_answer(self, answer: float):
@@ -594,7 +605,7 @@ class NumberItem(SurveyItemBase):
 
     min: int | float | None = None
     max: int | float | None = None
-    step: int | float | None = 1
+    step: Step = 1
 
     @validate_strict
     def validate_answer(self, answer: float):

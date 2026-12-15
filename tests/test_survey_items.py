@@ -4,7 +4,10 @@ from typing import get_args
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from ainterviewer.interview_guides.localized import LocalizedSurveyItem
+from ainterviewer.interview_guides.localized import (
+    LocalizedSliderItem,
+    LocalizedSurveyItem,
+)
 from ainterviewer.interview_guides.survey_items import (
     CheckboxItem,
     DateItem,
@@ -183,6 +186,21 @@ class TestSliderItem:
         item = SliderItem(min=0, max=1000, step=None)
         assert item.validate_answer(999) is True
 
+    @pytest.mark.parametrize("step", [0, -1, 0.0])
+    def test_step_not_positive_is_no_step(self, step):
+        # A guide could save a step of 0 (typed on the way to 0.5), which
+        # divided by zero when an answer was checked against it.
+        item = SliderItem(min=0, max=10, step=step)
+        assert item.step is None
+        assert item.validate_answer(3.7) is True
+
+    def test_localized_step_not_positive_is_no_step(self):
+        item = TypeAdapter(LocalizedSurveyItem).validate_python(
+            {"type": "slider", "min": 0, "max": 10, "step": 0}
+        )
+        assert isinstance(item, LocalizedSliderItem)
+        assert item.step is None
+
 
 # ── NumberItem ───────────────────────────────────────────────────────────────
 
@@ -212,6 +230,11 @@ class TestNumberItem:
     def test_validate_no_constraints(self):
         item = NumberItem(min=None, max=None, step=None)
         assert item.validate_answer(-42) is True
+
+    def test_step_not_positive_is_no_step(self):
+        item = NumberItem(min=0, max=100, step=0)
+        assert item.step is None
+        assert item.validate_answer(3.5) is True
 
 
 # ── DateItem ─────────────────────────────────────────────────────────────────
