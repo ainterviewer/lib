@@ -531,7 +531,7 @@ class TestLikertOrder:
         assert evaluation.comparison_operator == ">"
 
     def test_radio_option_cannot_be_compared_by_order(self):
-        with pytest.raises(ValidationError, match="only a Likert option has"):
+        with pytest.raises(ValidationError, match="only a Likert or grid option has"):
             _likert_guide(">", likert=False)
 
 

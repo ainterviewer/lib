@@ -8,6 +8,7 @@ firing on its own. The guide here is the shape that used to stop the interview
 with "Answer not found".
 """
 
+import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -386,3 +387,98 @@ async def test_checkbox_option_with_a_comma():
     assert await _skipped("Cat, Yes, a fish", {"trigger_value": "Yes, a fish"})
     # "Yes" alone is no option, so it is not read out of "Yes, a fish".
     assert not await _skipped("Yes, a fish", {"trigger_value": "Yes"})
+
+
+# ── Likert grid answers ─────────────────────────────────────────────────────
+
+MEASURES = uuid.uuid4()
+SANDBAGS, PUMP, INSURANCE = (uuid.uuid4() for _ in range(3))
+
+
+def _measures_guide(row, value: str = "Nej", negated: bool = False) -> InterviewGuide:
+    """Asks which flood measures the respondent has taken, a grid of yes or
+    no, then why, skipping that question when the rule reading the grid's
+    `row` fires. Insurance may be left blank."""
+    return InterviewGuide.model_validate(
+        {
+            "framing": "Framing",
+            "question_sections": [
+                {
+                    "description": "Flooding",
+                    "questions": [
+                        {
+                            "id": MEASURES,
+                            "main_question": "Har du gjort noget af følgende?",
+                            "survey_item": {
+                                "type": "likert_grid",
+                                "options": ["Ja", "Nej"],
+                                "rows": [
+                                    {"id": SANDBAGS, "text": "Købt sandsække"},
+                                    {"id": PUMP, "text": "Installeret en pumpe"},
+                                    {
+                                        "id": INSURANCE,
+                                        "text": "Tegnet en forsikring",
+                                        "required": False,
+                                    },
+                                ],
+                            },
+                        },
+                        {
+                            "main_question": "Hvorfor det?",
+                            "max_probes_n": 0,
+                            "conditions": [
+                                _skip_if(
+                                    {
+                                        "question_context": {
+                                            "question_id": MEASURES,
+                                            "question_index": (0, 0),
+                                            "row": row,
+                                        },
+                                        "evaluation": [{"trigger_value": value}],
+                                        "negated": negated,
+                                    }
+                                )
+                            ],
+                        },
+                    ],
+                }
+            ],
+        }
+    )
+
+
+async def _grid_skipped(row, ratings: dict[uuid.UUID, str], **rule) -> bool:
+    answer = json.dumps({str(key): value for key, value in ratings.items()})
+    respondent = Respondent(
+        {"Har du gjort noget af følgende?": [answer], "Hvorfor det?": ["Derfor"]}
+    )
+    await _interviewer(_measures_guide(row, **rule), respondent).handle_sections()
+    return "Hvorfor det?" not in respondent.asked
+
+
+NONE_TAKEN = {SANDBAGS: "Nej", PUMP: "Nej"}
+SOME_TAKEN = {SANDBAGS: "Nej", PUMP: "Ja"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("row", "ratings", "skipped"),
+    [
+        # The insurance row left blank is no answer, not a "Ja".
+        ("every", NONE_TAKEN, True),
+        ("every", SOME_TAKEN, False),
+        ("any", SOME_TAKEN, True),
+        ("any", {SANDBAGS: "Ja", PUMP: "Ja"}, False),
+        (SANDBAGS, SOME_TAKEN, True),
+        (PUMP, SOME_TAKEN, False),
+        # A row left blank is unknown, so the rule does not fire.
+        (INSURANCE, SOME_TAKEN, False),
+    ],
+)
+async def test_grid_reads_a_row_or_every_rated_row(row, ratings, skipped):
+    assert await _grid_skipped(row, ratings) is skipped
+
+
+@pytest.mark.anyio
+async def test_grid_row_left_blank_stays_unknown_when_negated():
+    assert not await _grid_skipped(INSURANCE, SOME_TAKEN, negated=True)

@@ -8,6 +8,7 @@ and models, and its text across languages.
 
 import json
 import uuid
+from typing import Literal
 
 import pytest
 
@@ -16,6 +17,13 @@ from ainterviewer.interview_guides import (
     InterviewGuide,
     LikertGridItem,
     LocalizedInterviewGuide,
+)
+from ainterviewer.interview_guides.conditions import (
+    ConditionBlock,
+    ConditionEvaluation,
+    ConditionEvaluator,
+    QuestionContext,
+    grid_ratings,
 )
 from ainterviewer.interview_guides.history import (
     HistoryMessage,
@@ -194,7 +202,11 @@ def test_untranslated_rows_and_options_are_reported_missing():
     ]
 
 
-def test_a_condition_cannot_read_a_grid():
+def _with_condition(
+    row: str | None, *evaluations: dict, trigger_type: str = "match"
+) -> dict:
+    """The localized guide as data, its second question skipped by a condition
+    reading the grid's `row`."""
     data = _localized().model_dump(mode="json")
     data["question_sections"][0]["questions"][1]["conditions"] = [
         {
@@ -204,14 +216,139 @@ def test_a_condition_cannot_read_a_grid():
                     "question_context": {
                         "question_index": [0, 0],
                         "question_id": str(uuid.UUID(int=10)),
+                        "row": row,
                     },
-                    "evaluation": [{"trigger_value": "x"}],
+                    "trigger_type": trigger_type,
+                    "evaluation": list(evaluations),
                 }
             ],
         }
     ]
-    with pytest.raises(ValueError, match="Likert grid"):
+    return data
+
+
+def _option_id(data: dict, n: int) -> str:
+    return data["question_sections"][0]["questions"][0]["survey_item"]["options"][n][
+        "id"
+    ]
+
+
+@pytest.mark.parametrize("row", [str(ROWS[1].id), "any", "every"])
+def test_a_condition_reads_a_row_by_option_in_every_language(row):
+    data = _with_condition(row)
+    data["question_sections"][0]["questions"][1]["conditions"][0]["blocks"][0][
+        "evaluation"
+    ] = [{"option_id": _option_id(data, 2), "comparison_operator": ">="}]
+    guide = LocalizedInterviewGuide.model_validate(data)
+
+    block = guide.render("DA").question_sections[0].questions[1].conditions[0].blocks[0]
+    assert str(block.question_context.row) == row
+    [evaluation] = block.evaluation
+    assert evaluation.trigger_value == "Neutral (DA)"
+    assert evaluation.scale == [f"{option} (DA)" for option in SCALE]
+
+
+def test_a_condition_matching_a_grid_names_a_row():
+    data = _with_condition(None, {"trigger_value": "x"})
+    with pytest.raises(ValueError, match="without naming a row"):
         LocalizedInterviewGuide.model_validate(data)
+
+
+def test_a_condition_names_a_row_of_its_grid():
+    data = _with_condition(str(uuid.UUID(int=99)), {"trigger_value": "x"})
+    with pytest.raises(ValueError, match="not one of the grid"):
+        LocalizedInterviewGuide.model_validate(data)
+
+
+def test_only_a_grid_has_rows():
+    data = _with_condition("any", {"trigger_value": "x"})
+    context = data["question_sections"][0]["questions"][1]["conditions"][0]["blocks"][
+        0
+    ]["question_context"]
+    # Point the condition at its own question, which is free text.
+    context["question_index"] = [0, 1]
+    context["question_id"] = data["question_sections"][0]["questions"][1]["id"]
+    with pytest.raises(ValueError, match="no Likert grid"):
+        LocalizedInterviewGuide.model_validate(data)
+
+
+def test_a_grid_can_be_classified_whole():
+    data = _with_condition(
+        None, {"trigger_value": "unhappy with the food"}, trigger_type="classification"
+    )
+    LocalizedInterviewGuide.model_validate(data)
+
+
+def test_a_classification_names_no_row():
+    data = _with_condition("any", {"trigger_value": "x"}, trigger_type="classification")
+    with pytest.raises(ValueError, match="cannot name a row"):
+        LocalizedInterviewGuide.model_validate(data)
+
+
+# ── Reading a row ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (ROWS[0].id, "Dissatisfied"),
+        # Left blank: unknown, not a mismatch.
+        (ROWS[2].id, None),
+        ("any", ["Dissatisfied", "Neutral"]),
+        ("every", ["Dissatisfied", "Neutral"]),
+        (None, None),
+    ],
+)
+def test_a_block_reads_its_row_or_every_rated_row(row, expected):
+    item = _item()
+    answer = item.encode_answer({ROWS[1].id: "Neutral", ROWS[0].id: "Dissatisfied"})
+    assert grid_ratings(item, answer, row) == expected
+
+
+def test_no_row_rated_is_unknown_to_any_and_every():
+    item = _item()
+    assert grid_ratings(item, item.encode_answer({}), "any") is None
+    assert grid_ratings(item, item.encode_answer({}), "every") is None
+
+
+def _block(
+    row,
+    value: str,
+    operator: Literal["==", "<", "<=", ">", ">="] = "==",
+    negated: bool = False,
+):
+    return ConditionBlock(
+        question_context=QuestionContext(
+            question_index=(0, 0), question_id=uuid.UUID(int=10), row=row
+        ),
+        evaluation=[
+            ConditionEvaluation(
+                trigger_value=value,
+                comparison_operator=operator,
+                scale=None if operator == "==" else SCALE,
+            )
+        ],
+        negated=negated,
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("block", "ratings", "met"),
+    [
+        (_block("any", "Neutral"), ["Neutral", "Satisfied"], True),
+        (_block("any", "Neutral"), ["Satisfied"], False),
+        (_block("every", "Neutral"), ["Neutral", "Neutral"], True),
+        (_block("every", "Neutral"), ["Neutral", "Satisfied"], False),
+        (_block("every", "Neutral", ">="), ["Neutral", "Satisfied"], True),
+        (_block("any", "Dissatisfied", "<="), ["Neutral", "Satisfied"], False),
+        (_block("every", "Neutral", negated=True), ["Neutral", "Satisfied"], True),
+        (_block(ROWS[0].id, "Neutral", "<"), "Dissatisfied", True),
+        (_block(ROWS[0].id, "Neutral"), "Dissatisfied", False),
+    ],
+)
+async def test_rows_are_matched_like_a_likert_answer(block, ratings, met):
+    assert await ConditionEvaluator().evaluate_block(ratings, block) is met
 
 
 def test_duplicate_row_ids_are_refused():

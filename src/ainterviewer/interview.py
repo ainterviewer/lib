@@ -65,6 +65,7 @@ from ainterviewer.interview_guides.conditions import (
     Answer,
     Condition,
     ConditionEvaluator,
+    grid_ratings,
     raise_condition,
     strongest_action,
 )
@@ -78,6 +79,7 @@ from ainterviewer.interview_guides.references import QuestionIndex
 from ainterviewer.interview_guides.sections import QuestionSection
 from ainterviewer.interview_guides.survey_items import (
     CheckboxItem,
+    LikertGridItem,
     SurveyItem,
     split_checkbox_answer,
 )
@@ -1563,7 +1565,8 @@ class AInterviewer:
         A checkbox answer matched against options is read as the values
         ticked, split with the options of the item as it was shown -- in the
         respondent's language, which the condition's options are rendered
-        in too."""
+        in too. A Likert grid's is read as the ratings of the row the block
+        names, or of every row rated (`grid_ratings`)."""
         section, question = block.question_context.question_index
 
         try:
@@ -1592,6 +1595,13 @@ class AInterviewer:
                 and block.trigger_type == ConditionTrigger.MATCH
             ):
                 return split_checkbox_answer(main_answer.message, survey_item.options)
+            case "main" if (
+                isinstance(survey_item, LikertGridItem)
+                and block.trigger_type == ConditionTrigger.MATCH
+            ):
+                return grid_ratings(
+                    survey_item, main_answer.message, block.question_context.row
+                )
             case "main":
                 return main_text
             case "probes":

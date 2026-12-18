@@ -18,7 +18,9 @@ rather than by its text, so it holds in every language and survives the option
 being reworded or reordered; rendering writes that option's text into
 `trigger_value`, which is what the evaluator compares answers against. A Likert
 option compared with `<`, `>` and the like also renders the item's options in
-order into `scale`, so the answer is compared by its place on the scale.
+order into `scale`, so the answer is compared by its place on the scale. A
+Likert grid is read a row at a time, named by the row's id
+(`QuestionContext.row`), and its options are a scale like a Likert item's.
 """
 
 from __future__ import annotations
@@ -107,7 +109,8 @@ class _Merge:
     def __init__(self, structure: str) -> None:
         self.structure = structure
         self.report: list[str] = []
-        # Question id -> its choice item's options, for condition triggers.
+        # Question id -> its choice item's or grid's options, for condition
+        # triggers.
         self.options: dict[UUID, list[LocalizedOption]] = {}
 
     def text(self, values: Mapping[str, str | None]) -> LocalizedText | None:
@@ -272,9 +275,12 @@ LocalizedSurveyItem = Annotated[
 ]
 
 type _LocalizedChoice = LocalizedRadioItem | LocalizedCheckboxItem | LocalizedLikertItem
-# The items a condition can match an option of. A grid has options too, but
-# its answer is a rating per row, which conditions cannot read (yet).
 _LOCALIZED_CHOICES = (LocalizedRadioItem, LocalizedCheckboxItem, LocalizedLikertItem)
+# The items a condition can match an option of: the choices, and a grid, whose
+# rows are each rated with one of its options (see `QuestionContext.row`).
+_CONDITION_ITEMS = (*_LOCALIZED_CHOICES, LocalizedLikertGridItem)
+# Those whose options are a scale, compared by place as well as matched.
+_SCALES = (LocalizedLikertItem, LocalizedLikertGridItem)
 
 # The items whose options are a flat list of texts, rendered and merged alike.
 # A ranking is one, though conditions cannot read its order (yet).
@@ -489,6 +495,13 @@ class LocalizedConditionBlock(BaseModel):
                 raise ValueError("A classification condition cannot name an option")
             if self.exclusive:
                 raise ValueError("A classification condition cannot be exclusive")
+            if self.question_context.row is not None:
+                raise ValueError("A classification condition cannot name a row")
+        if (
+            self.question_context.row is not None
+            and self.question_context.part != "main"
+        ):
+            raise ValueError("A condition naming a row reads the main answer")
         return self
 
 
@@ -496,8 +509,8 @@ class _ConditionOption(NamedTuple):
     """An option a condition can name, as rendering needs it."""
 
     text: LocalizedText
-    # Its Likert item's options in order, or None for a radio or checkbox
-    # option, which has no order to compare by.
+    # Its Likert item's or grid's options in order, or None for a radio or
+    # checkbox option, which has no order to compare by.
     scale: list[LocalizedText] | None
 
 
@@ -530,7 +543,7 @@ class LocalizedCondition(BaseModel):
             if options is None:
                 raise ValueError(
                     "A condition compares a choice option by order, which only "
-                    "a Likert option has"
+                    "a Likert or grid option has"
                 )
             return [_pick_localized_text(text, languages) for text in options]
 
@@ -750,7 +763,7 @@ class LocalizedQuestion(BaseModel):
                 ),
             }
         )
-        if isinstance(question.survey_item, _LOCALIZED_CHOICES):
+        if isinstance(question.survey_item, _CONDITION_ITEMS):
             merge.options[question.id] = question.survey_item.options
         return question
 
@@ -903,7 +916,7 @@ class LocalizedInterviewGuide(BaseModel):
     @model_validator(mode="after")
     def _validate_renders(self):
         grids = {
-            question.id
+            question.id: {row.id for row in question.survey_item.rows}
             for section in self.question_sections
             for question in section.questions
             if isinstance(question.survey_item, LocalizedLikertGridItem)
@@ -917,7 +930,7 @@ class LocalizedInterviewGuide(BaseModel):
             for question in section.questions:
                 match question.survey_item:
                     case LocalizedLikertGridItem() as grid:
-                        option_ids += [o.id for o in [*grid.options, *grid.rows]]
+                        option_ids += [row.id for row in grid.rows]
                     case LocalizedRankingItem() as ranking:
                         option_ids += [option.id for option in ranking.options]
         if duplicates := sorted(
@@ -930,11 +943,11 @@ class LocalizedInterviewGuide(BaseModel):
             for question_id, options in self._options_by_question().items()
             for option in options
         }
-        likerts = {
+        scales = {
             question.id
             for section in self.question_sections
             for question in section.questions
-            if isinstance(question.survey_item, LocalizedLikertItem)
+            if isinstance(question.survey_item, _SCALES)
         }
         for n_section, section in enumerate(self.question_sections):
             for n_question, question in enumerate(section.questions):
@@ -943,12 +956,24 @@ class LocalizedInterviewGuide(BaseModel):
                     for condition in question.conditions
                     for block in condition.blocks
                 ):
+                    where = f"question_sections[{n_section}].questions[{n_question}]"
                     read = block.question_context.question_id
+                    row = block.question_context.row
                     if read in grids:
+                        if block.trigger_type == ConditionTrigger.MATCH and row is None:
+                            raise ValueError(
+                                f"{where} has a condition reading a Likert grid "
+                                "without naming a row"
+                            )
+                        if row not in (None, "any", "every", *grids[read]):
+                            raise ValueError(
+                                f"{where} has a condition naming a row that is not "
+                                "one of the grid it reads"
+                            )
+                    elif row is not None:
                         raise ValueError(
-                            f"question_sections[{n_section}].questions[{n_question}] "
-                            "has a condition reading a Likert grid, which conditions "
-                            "cannot read"
+                            f"{where} has a condition naming a row of a question "
+                            "that is no Likert grid"
                         )
                     for evaluation in block.evaluation:
                         if (
@@ -956,19 +981,17 @@ class LocalizedInterviewGuide(BaseModel):
                             and owned.get(evaluation.option_id) != read
                         ):
                             raise ValueError(
-                                f"question_sections[{n_section}].questions[{n_question}] "
-                                "has a condition naming an option that is not one of "
-                                "the question it reads"
+                                f"{where} has a condition naming an option that is "
+                                "not one of the question it reads"
                             )
                         if (
                             evaluation.option_id is not None
                             and evaluation.comparison_operator != "=="
-                            and read not in likerts
+                            and read not in scales
                         ):
                             raise ValueError(
-                                f"question_sections[{n_section}].questions[{n_question}] "
-                                "has a condition comparing an option by order, which "
-                                "only a Likert option has"
+                                f"{where} has a condition comparing an option by "
+                                "order, which only a Likert or grid option has"
                             )
 
         languages = sorted(self.languages())
@@ -1000,11 +1023,12 @@ class LocalizedInterviewGuide(BaseModel):
         ]
 
     def _options_by_question(self) -> dict[UUID, list[LocalizedOption]]:
+        """The options conditions may name, by the question they belong to."""
         return {
             question.id: question.survey_item.options
             for section in self.question_sections
             for question in section.questions
-            if isinstance(question.survey_item, _LOCALIZED_CHOICES)
+            if isinstance(question.survey_item, _CONDITION_ITEMS)
         }
 
     def texts(self) -> Iterator[tuple[str, LocalizedText]]:
@@ -1042,12 +1066,12 @@ class LocalizedInterviewGuide(BaseModel):
             option.id: _ConditionOption(
                 text=option.text,
                 scale=[o.text for o in item.options]
-                if isinstance(item, LocalizedLikertItem)
+                if isinstance(item, _SCALES)
                 else None,
             )
             for section in self.question_sections
             for question in section.questions
-            if isinstance(item := question.survey_item, _LOCALIZED_CHOICES)
+            if isinstance(item := question.survey_item, _CONDITION_ITEMS)
             for option in item.options
         }
         return InterviewGuide(

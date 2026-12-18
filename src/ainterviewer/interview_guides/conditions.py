@@ -14,13 +14,21 @@ from ainterviewer.exceptions import (
     SkipSectionCondition,
 )
 from ainterviewer.interview_guides.references import QuestionIndex
-from ainterviewer.interview_guides.survey_items import CHECKBOX_SEPARATOR
+from ainterviewer.interview_guides.survey_items import (
+    CHECKBOX_SEPARATOR,
+    LikertGridItem,
+)
 from ainterviewer.interview_guides.types import ConditionAction, ConditionTrigger
 from ainterviewer.utils import all_at_once
 
 # The answer a condition block reads: text, or the values of a checkbox
-# answer (see `split_checkbox_answer`).
+# answer (see `split_checkbox_answer`), or the ratings of a Likert grid's rows
+# when the block reads any or every row (see `QuestionContext.row`).
 Answer = str | list[str]
+
+# A block reading a Likert grid's rows together: met when any (every) row the
+# respondent rated matches its evaluations.
+type RowQuantifier = Literal["any", "every"]
 
 comparison_operators = {
     "==": operator.eq,
@@ -41,6 +49,24 @@ ACTION_PRECEDENCE: tuple[ConditionAction, ...] = (
     ConditionAction.SKIP_QUESTION,
     ConditionAction.SKIP_PROBES,
 )
+
+
+def grid_ratings(
+    item: LikertGridItem, answer: str, row: UUID | RowQuantifier | None
+) -> Answer | None:
+    """What a block naming `row` reads of a grid's stored `answer`: that
+    row's rating, or the rating of every row rated, in row order. None --
+    unknown -- when the row was left blank or no row was rated, and when the
+    block names no row (the guide refuses that; see `QuestionContext.row`)."""
+    ratings = item.parse_answer(answer)
+    match row:
+        case None:
+            return None
+        case "any" | "every":
+            rated = [ratings[r.id] for r in item.rows if r.id in ratings]
+            return rated or None
+        case _:
+            return ratings.get(row)
 
 
 def strongest_action(actions: Iterable[ConditionAction]) -> ConditionAction | None:
@@ -92,7 +118,11 @@ class ConditionBlock(BaseModel):
 
     A checkbox answer is read as the options ticked, and an option matches
     when it is one of them, whatever else was ticked. `exclusive` narrows
-    that to "and nothing else"."""
+    that to "and nothing else".
+
+    A Likert grid is read a row at a time (`QuestionContext.row`): one row's
+    rating, matched like a Likert answer, or every rated row's, each matched
+    on its own and met when any (every) of them is."""
 
     question_context: QuestionContext
     evaluation: list[ConditionEvaluation]
@@ -123,6 +153,10 @@ class QuestionContext(BaseModel):
     part: Literal["main", "probes", "both"] = Field(
         "main",
         description="The part of the question to include.",
+    )
+    row: UUID | RowQuantifier | None = Field(
+        None,
+        description="For a Likert grid matched by its options: the row whose rating is read, by id, or 'any' / 'every' for a block met when any (every) row the respondent rated matches. A row left blank is unknown, and so is 'any' / 'every' when no row was rated. Unset for any other question.",
     )
 
 
@@ -257,6 +291,20 @@ class ConditionEvaluator:
             return None
 
         match block.trigger_type:
+            case ConditionTrigger.MATCH if block.question_context.row in (
+                "any",
+                "every",
+            ):
+                # The ratings of a grid's rows, each matched on its own.
+                ratings = [context] if isinstance(context, str) else context
+                matches = (
+                    evaluate_match_condition(rating, block.evaluation)
+                    for rating in ratings
+                )
+                if block.question_context.row == "any":
+                    result = any(matches)
+                else:
+                    result = all(matches)
             case ConditionTrigger.MATCH:
                 result = evaluate_match_condition(context, block.evaluation)
                 if block.exclusive and isinstance(context, list):
