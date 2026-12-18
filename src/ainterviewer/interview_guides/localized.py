@@ -30,6 +30,7 @@ from typing import Annotated, Literal, NamedTuple
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic_core import PydanticCustomError
 
 from ainterviewer.interview_guides.conditions import (
     Condition,
@@ -82,6 +83,21 @@ from ainterviewer.types import LanguageCode
 
 type LocalizedText = dict[LanguageCode, str]
 """One piece of text in every language it has been written or translated into."""
+
+
+def _at_question(n_section: int, n_question: int, problem: str) -> PydanticCustomError:
+    """A validation error in a question, as the editor numbers it ("Question
+    5.2", from 1). It carries where the question is, so the error can be
+    taken to it (`validation_errors`)."""
+    return PydanticCustomError(
+        "question_error",
+        "Question {number} {problem}",
+        {
+            "number": f"{n_section + 1}.{n_question + 1}",
+            "problem": problem,
+            "place": (n_section, n_question),
+        },
+    )
 
 
 def _pick_localized_text(text: LocalizedText, languages: Sequence[str]) -> str:
@@ -956,42 +972,51 @@ class LocalizedInterviewGuide(BaseModel):
                     for condition in question.conditions
                     for block in condition.blocks
                 ):
-                    where = f"question_sections[{n_section}].questions[{n_question}]"
                     read = block.question_context.question_id
                     row = block.question_context.row
                     if read in grids:
                         if block.trigger_type == ConditionTrigger.MATCH and row is None:
-                            raise ValueError(
-                                f"{where} has a condition reading a Likert grid "
-                                "without naming a row"
+                            raise _at_question(
+                                n_section,
+                                n_question,
+                                "has a condition reading a Likert grid "
+                                "without naming a row",
                             )
                         if row not in (None, "any", "every", *grids[read]):
-                            raise ValueError(
-                                f"{where} has a condition naming a row that is not "
-                                "one of the grid it reads"
+                            raise _at_question(
+                                n_section,
+                                n_question,
+                                "has a condition naming a row that is not "
+                                "one of the grid it reads",
                             )
                     elif row is not None:
-                        raise ValueError(
-                            f"{where} has a condition naming a row of a question "
-                            "that is no Likert grid"
+                        raise _at_question(
+                            n_section,
+                            n_question,
+                            "has a condition naming a row of a question "
+                            "that is no Likert grid",
                         )
                     for evaluation in block.evaluation:
                         if (
                             evaluation.option_id is not None
                             and owned.get(evaluation.option_id) != read
                         ):
-                            raise ValueError(
-                                f"{where} has a condition naming an option that is "
-                                "not one of the question it reads"
+                            raise _at_question(
+                                n_section,
+                                n_question,
+                                "has a condition naming an option that is "
+                                "not one of the question it reads",
                             )
                         if (
                             evaluation.option_id is not None
                             and evaluation.comparison_operator != "=="
                             and read not in scales
                         ):
-                            raise ValueError(
-                                f"{where} has a condition comparing an option by "
-                                "order, which only a Likert or grid option has"
+                            raise _at_question(
+                                n_section,
+                                n_question,
+                                "has a condition comparing an option by "
+                                "order, which only a Likert or grid option has",
                             )
 
         languages = sorted(self.languages())

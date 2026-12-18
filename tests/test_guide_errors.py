@@ -54,6 +54,39 @@ def test_an_error_in_a_section_names_and_points_at_it():
     assert error.question_id is None
 
 
+def test_a_condition_error_across_questions_points_at_the_question():
+    from uuid import uuid4
+
+    data = _data()
+    first, second = (
+        data["question_sections"][0]["questions"][0],
+        data["question_sections"][1]["questions"][1],
+    )
+    second["conditions"] = [
+        {
+            "action": "skip_question",
+            "blocks": [
+                {
+                    "question_context": {
+                        "question_id": first["id"],
+                        "question_index": [0, 0],
+                    },
+                    "trigger_type": "match",
+                    "evaluation": [
+                        {"option_id": str(uuid4()), "comparison_operator": "=="}
+                    ],
+                }
+            ],
+        }
+    ]
+
+    errors = [e for e in _errors(data) if e.question_id]
+
+    [error] = errors
+    assert error.message.startswith("Question 2.2 has a condition")
+    assert str(error.question_id) == second["id"]
+
+
 # ── LocalizedInterviewGuide.empty_question_errors ────────────────────────────
 
 

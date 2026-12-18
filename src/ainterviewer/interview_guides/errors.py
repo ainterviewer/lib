@@ -44,6 +44,30 @@ def _id(value: Any) -> UUID | None:
         return None
 
 
+_LABELLED = {"conditions": "Condition", "blocks": "Block"}
+
+
+def _place(path: list[str | int]) -> str:
+    """`path`, below a question, as the editor labels it: conditions and blocks
+    counted from 1 ("Condition 1, Block 2"), anything else as it is."""
+    parts: list[str] = []
+    i = 0
+    while i < len(path):
+        label = _LABELLED.get(str(path[i]))
+        index = path[i + 1] if i + 1 < len(path) else None
+        if label and isinstance(index, int):
+            parts.append(f"{label} {index + 1}")
+            i += 2
+        elif label or isinstance(path[i], int):
+            i += 1
+        elif path[i] == "evaluation":
+            i += 2 if i + 1 < len(path) and isinstance(path[i + 1], int) else 1
+        else:
+            parts.append(str(path[i]))
+            i += 1
+    return ", ".join(parts)
+
+
 def validation_errors(error: ValidationError, data: Any) -> list[GuideError]:
     """`error`, raised validating the guide `data`, as one `GuideError` per
     problem, named by the question or section it is in ("Question 5.2"), as
@@ -51,6 +75,18 @@ def validation_errors(error: ValidationError, data: Any) -> list[GuideError]:
     errors = []
     for e in error.errors():
         loc, message = e["loc"], e["msg"].removeprefix("Value error, ")
+        if place := e.get("ctx", {}).get("place"):
+            # Already names its question; only the field is left to say.
+            s, q = place
+            question = _at(data, "question_sections", s, "questions", q)
+            errors.append(
+                GuideError(
+                    message=message,
+                    question_id=_id(_at(question, "id")),
+                    field="conditions",
+                )
+            )
+            continue
         match loc:
             case ("question_sections", int(s), "questions", int(q), *rest):
                 question = _at(data, "question_sections", s, "questions", q)
@@ -62,7 +98,7 @@ def validation_errors(error: ValidationError, data: Any) -> list[GuideError]:
             case _:
                 where, question_id, section_id, rest = None, None, None, list(loc)
         field = str(rest[0]) if rest else None
-        path = ".".join(str(part) for part in rest)
+        path = _place(rest)
         name = ", ".join(filter(None, [where, path]))
         errors.append(
             GuideError(
